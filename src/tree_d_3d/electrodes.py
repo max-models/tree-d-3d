@@ -776,7 +776,10 @@ class BoundaryIntegralElectrodes:
             )
 
             def test(points, polygon=polygon):
-                return np.asarray(polygon.contains_points(points), dtype=bool)
+                # the polygon may answer on the device
+                from cunumpy import to_numpy
+
+                return np.asarray(to_numpy(polygon.contains_points(points)), dtype=bool)
 
             cache[id(conductor)] = test
         return test
