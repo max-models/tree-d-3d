@@ -2,7 +2,7 @@ name: Docs
 
 # The Astro + Starlight site in docs/: hand-written pages, the executed notebooks and the API
 # reference. Built on every push and pull request with the shared workflow of
-# max-models/starlight-theme; deployed to GitHub Pages from devel.
+# max-models/maxpages; deployed to GitHub Pages from devel.
 #
 # The examples take about 25 minutes in a row, so they run first, in SHARDS parallel jobs
 # (docs/tools/examples.py run --shard I/N, balanced by docs/tools/example_weights.json), and
@@ -30,7 +30,7 @@ concurrency:
 
 env:
   # A PR to main or a push to main (the release) uses PyPI versions only; devel uses the
-  # devel branches from [tool.uv.sources]. The shared starlight-theme workflow does not inherit
+  # devel branches from [tool.uv.sources]. The shared maxpages workflow does not inherit
   # this, so its build always uses the sources.
   UV_NO_SOURCES: ${{ (github.base_ref || github.ref_name) == 'main' }}
 
@@ -67,7 +67,7 @@ jobs:
 
   docs:
     needs: examples
-    uses: max-models/starlight-theme/.github/workflows/docs.yml@v0
+    uses: max-models/maxpages/.github/workflows/docs.yml@v0
     with:
       pyodide: true
       pre-build: |
