@@ -50,8 +50,7 @@ CACHE = DOCS / ".cache" / "examples"
 CONTENT = DOCS / "src" / "content" / "docs" / "example-scripts"
 PUBLIC = DOCS / "public" / "example-scripts"
 PLOTLY_FIGURE = (
-    "import PlotlyFigure from "
-    "'@max-models/starlight-theme/components/PlotlyFigure.astro';"
+    "import PlotlyFigure from '@max-models/maxpages/components/PlotlyFigure.astro';"
 )
 
 

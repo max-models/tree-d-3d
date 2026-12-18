@@ -12,4 +12,4 @@ on:
 
 jobs:
   pyodide:
-    uses: max-models/starlight-theme/.github/workflows/pyodide.yml@v0
+    uses: max-models/maxpages/.github/workflows/pyodide.yml@v0

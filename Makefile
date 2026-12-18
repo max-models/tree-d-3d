@@ -1,5 +1,5 @@
 # Development environment (uv), README (Quarto) and the documentation site (docs/, Astro + Starlight).
-# Notebook tool: starlight-notebooks, from @max-models/starlight-theme (docs/node_modules). Example-gallery tool: docs/tools/examples.py.
+# Notebook tool: starlight-notebooks, from @max-models/maxpages (docs/node_modules). Example-gallery tool: docs/tools/examples.py.
 PYTHON ?= .venv/bin/python
 NOTEBOOKS = cd docs && $(DOCS_ENV) npx starlight-notebooks
 EXAMPLES = $(PYTHON) docs/tools/examples.py
