@@ -6,7 +6,7 @@ One CUDA file with an entry point per phase, compiled per expansion order and in
 
 from __future__ import annotations
 
-from functools import cache, lru_cache
+from functools import cache
 from pathlib import Path
 
 import cunumpy as xp
@@ -22,6 +22,7 @@ PHASES = (
     "m2l",
     "l2l",
     "evaluate",
+    "long_rows",
 )
 
 _FOLDER = Path(__file__).resolve().parent

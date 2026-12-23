@@ -431,27 +431,110 @@ extern "C" __global__ void device_fmm_l2l(
 #endif
 }
 
+// Partner leaves that one thread sums: a longer row goes on in threads of
+// device_fmm_long_rows.
+#define ROW_CHUNK 64
+
+// The particles in tree order, their leaves and the P2P rows: what a direct sum reads.
+struct NearField {
+    const double* x;
+    const double* y;
+    const float* rel;
+    const double* center;
+    const float* half;
+    const int* start;
+    const int* end;
+    const int* rows;
+    const int* partners;
+    double eps2;
+    bool with_potential;
+};
+
+// Add the direct pairs of particle k with ROW_CHUNK partners of its leaf's row, from number
+// skip on, to (potential, ex, ey).  False if it met an unsoftened coincident charge.
+__device__ __forceinline__ bool near_sum(
+    const NearField& f, long long k, int leaf, int skip,
+    float& potential, float& ex, float& ey) {
+    const float h = f.half[leaf];
+    const float x = f.rel[4 * k], y = f.rel[4 * k + 1];
+    const double cx = f.center[2 * leaf], cy = f.center[2 * leaf + 1];
+    const float eps2 = (float)f.eps2;
+    const int from = f.rows[leaf] + skip;
+    int to = f.rows[leaf + 1];
+    if (to > from + ROW_CHUNK) to = from + ROW_CHUNK;
+    for (int e = from; e < to; ++e) {
+        const int other = f.partners[e];
+        const int stop = f.end[other];
+        const float ox = x + (float)(cx - f.center[2 * other]);
+        const float oy = y + (float)(cy - f.center[2 * other + 1]);
+        const float reach = CLOSE * fmaxf(h, f.half[other]);
+        const float close2 = reach * reach;
+        float p_sum = 0.0f, ex_sum = 0.0f, ey_sum = 0.0f;
+        for (int j = f.start[other]; j < stop; ++j) {
+            const float* s = f.rel + 4 * (long long)j;
+            const float dx = ox - s[0], dy = oy - s[1];
+            const float q = s[2];
+            float r2 = dx * dx + dy * dy;
+            if (r2 < close2) {
+                if (j == k) continue;
+                // few pairs: the difference and the softened distance in float64
+                const double ddx = f.x[k] - f.x[j];
+                const double ddy = f.y[k] - f.y[j];
+                const double rr = ddx * ddx + ddy * ddy + f.eps2;
+                if (rr == 0.0) {
+                    if (f.rel[4 * k + 2] != 0.0f && q != 0.0f) return false;
+                    continue;
+                }
+#if LOG_KERNEL
+                if (f.with_potential) p_sum -= q * (float)log(rr);
+                ex_sum += q * (float)(2.0 * ddx / rr);
+                ey_sum += q * (float)(2.0 * ddy / rr);
+#else
+                const double inv = 1.0 / sqrt(rr);
+                p_sum += q * (float)inv;
+                ex_sum += q * (float)(ddx * inv / rr);
+                ey_sum += q * (float)(ddy * inv / rr);
+#endif
+                continue;
+            }
+            r2 += eps2;
+#if LOG_KERNEL
+            if (f.with_potential) p_sum -= q * logf(r2);
+            const float g = 2.0f * q / r2;
+#else
+            const float inv = 1.0f / sqrtf(r2);
+            p_sum += q * inv;
+            const float g = q * inv * inv * inv;
+#endif
+            ex_sum += g * dx;
+            ey_sum += g * dy;
+        }
+        potential += p_sum;
+        ex += ex_sum;
+        ey += ey_sum;
+    }
+    return true;
+}
+
 // Potential and field at every particle: its leaf's local expansion and the exact sum over
-// the leaf's P2P partners.  phi and field are in input order and units: phi = phi_scale *
-// (sum + log_shift * (charge_sum - q)), field = field_scale * sum.  status(0) = 1 + a
-// particle that met an unsoftened coincident charge.
+// the first ROW_CHUNK partners in the leaf's P2P row.  Longer rows (a particle in a large
+// leaf beside a dense cluster) are listed in `more` as (particle, partners done), for
+// device_fmm_long_rows.  phi and field are in input order and units: phi = phi_scale * (sum +
+// log_shift * (charge_sum - q)), field = field_scale * sum.  status: 1 + a particle that met
+// an unsoftened coincident charge, and the length of `more`.
 extern "C" __global__ void device_fmm_evaluate(
     CArray1D<long long> perm, CArray2D<double> sorted, CArray2D<float> rel,
     CArray1D<int> leaf_of, CArray2D<double> center, CArray1D<float> half, CArray1D<int> start,
     CArray1D<int> end, CArray2D<float> local, CArray1D<int> rows, CArray1D<int> partners,
     double softening, int with_potential, double phi_scale, double field_scale,
-    double log_shift, double charge_sum, CArray1D<double> phi, CArray2D<double> field,
-    CArray1D<long long> status) {
+    double log_shift, double charge_sum, CArray2D<int> more, CArray1D<double> phi,
+    CArray2D<double> field, CArray1D<long long> status) {
     const long long k = THREAD;
     if (k >= perm.shape[0]) return;
     const int leaf = leaf_of(k);
-    const float h = half(leaf), inv_h = 1.0f / h;
-    const float x = rel(k, 0), y = rel(k, 1);
-    const double cx = center(leaf, 0), cy = center(leaf, 1);
-    const double eps2d = softening * softening;
-    const float eps2 = (float)eps2d;
+    const float inv_h = 1.0f / half(leaf);
     const float* b = &local(leaf, 0);
-    const float ux = x * inv_h, uy = y * inv_h;
+    const float ux = rel(k, 0) * inv_h, uy = rel(k, 1) * inv_h;
     float potential = 0.0f, ex = 0.0f, ey = 0.0f;
 #if LOG_KERNEL
     // Horner for W and dW/du
@@ -482,64 +565,45 @@ extern "C" __global__ void device_fmm_evaluate(
     ex *= inv_h;
     ey *= inv_h;
 #endif
-    for (int e = rows(leaf); e < rows(leaf + 1); ++e) {
-        const int other = partners(e);
-        const float ox = x + (float)(cx - center(other, 0));
-        const float oy = y + (float)(cy - center(other, 1));
-        const float reach = CLOSE * fmaxf(h, half(other));
-        const float close2 = reach * reach;
-        float p_sum = 0.0f, ex_sum = 0.0f, ey_sum = 0.0f;
-        const int stop = end(other);
-        for (int j = start(other); j < stop; ++j) {
-            const float* s = &rel(j, 0);
-            float dx = ox - s[0], dy = oy - s[1];
-            const float q = s[2];
-            float r2 = dx * dx + dy * dy;
-            float inv2;
-            if (r2 < close2) {
-                if (j == k) continue;
-                // few pairs: the difference and the softened distance in float64
-                const double ddx = sorted(0, k) - sorted(0, j);
-                const double ddy = sorted(1, k) - sorted(1, j);
-                const double rr = ddx * ddx + ddy * ddy + eps2d;
-                if (rr == 0.0) {
-                    if (rel(k, 2) != 0.0f && q != 0.0f) {
-                        tree_d_3d_report(&status(0), perm(k) + 1);
-                        return;
-                    }
-                    continue;
-                }
-#if LOG_KERNEL
-                if (with_potential) p_sum -= q * (float)log(rr);
-                ex_sum += q * (float)(2.0 * ddx / rr);
-                ey_sum += q * (float)(2.0 * ddy / rr);
-#else
-                const double inv = 1.0 / sqrt(rr);
-                p_sum += q * (float)inv;
-                ex_sum += q * (float)(ddx * inv / rr);
-                ey_sum += q * (float)(ddy * inv / rr);
-#endif
-                continue;
-            }
-            r2 += eps2;
-#if LOG_KERNEL
-            if (with_potential) p_sum -= q * logf(r2);
-            inv2 = 2.0f * q / r2;
-#else
-            const float inv = rsqrtf(r2);
-            p_sum += q * inv;
-            inv2 = q * inv * inv * inv;
-#endif
-            ex_sum += inv2 * dx;
-            ey_sum += inv2 * dy;
+    const int partner_count = rows(leaf + 1) - rows(leaf);
+    if (partner_count > ROW_CHUNK) {
+        const int extra = (partner_count - 1) / ROW_CHUNK;
+        const long long at = (long long)atomicAdd(
+            reinterpret_cast<unsigned long long*>(&status(1)), (unsigned long long)extra);
+        for (int c = 0; c < extra && at + c < more.shape[0]; ++c) {
+            more(at + c, 0) = (int)k;
+            more(at + c, 1) = (c + 1) * ROW_CHUNK;
         }
-        potential += p_sum;
-        ex += ex_sum;
-        ey += ey_sum;
     }
+    const NearField near = {&sorted(0, 0), &sorted(1, 0), &rel(0, 0), &center(0, 0), &half(0),
+                            &start(0), &end(0), rows.data, partners.data,
+                            softening * softening, with_potential != 0};
     const long long i = perm(k);
+    if (!near_sum(near, k, leaf, 0, potential, ex, ey)) tree_d_3d_report(&status(0), i + 1);
     field(0, i) = field_scale * ex;
     field(1, i) = field_scale * ey;
     if (with_potential)
         phi(i) = phi_scale * (potential + log_shift * (charge_sum - rel(k, 2)));
+}
+
+// The rest of the long P2P rows, one thread per entry of `more`.
+extern "C" __global__ void device_fmm_long_rows(
+    CArray1D<long long> perm, CArray2D<double> sorted, CArray2D<float> rel,
+    CArray1D<int> leaf_of, CArray2D<double> center, CArray1D<float> half, CArray1D<int> start,
+    CArray1D<int> end, CArray1D<int> rows, CArray1D<int> partners, double softening,
+    int with_potential, double phi_scale, double field_scale, CArray2D<int> more,
+    long long count, CArray1D<double> phi, CArray2D<double> field, CArray1D<long long> status) {
+    const long long t = THREAD;
+    if (t >= count) return;
+    const long long k = more(t, 0);
+    const NearField near = {&sorted(0, 0), &sorted(1, 0), &rel(0, 0), &center(0, 0), &half(0),
+                            &start(0), &end(0), rows.data, partners.data,
+                            softening * softening, with_potential != 0};
+    const long long i = perm(k);
+    float potential = 0.0f, ex = 0.0f, ey = 0.0f;
+    if (!near_sum(near, k, leaf_of(k), more(t, 1), potential, ex, ey))
+        tree_d_3d_report(&status(0), i + 1);
+    atomicAdd(&field(0, i), field_scale * ex);
+    atomicAdd(&field(1, i), field_scale * ey);
+    if (with_potential) atomicAdd(&phi(i), phi_scale * potential);
 }

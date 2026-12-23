@@ -29,8 +29,8 @@ from tree_d_3d.flat_tree import (
 from tree_d_3d.kernels.device_fmm import phase
 from tree_d_3d.quad import Quad
 
-#: Particles per leaf of the GPU's tree: more direct pairs and fewer cells than on the CPU.
-DEVICE_LEAF_CAPACITY = 64
+#: Particles per leaf of the GPU's tree, the fastest for uniform and clustered particles.
+DEVICE_LEAF_CAPACITY = 32
 
 #: The levels of a Morton key, and so the deepest cells.
 MAX_DEVICE_DEPTH = 32
@@ -95,6 +95,8 @@ class DeviceFMM:
         self._m2l_table = xp.asarray(np.ascontiguousarray(table), dtype=np.float32)
         # list sizes per cell, raised when a list overflows
         self._per_cell = np.array([20.0, 16.0, 12.0])
+        # room for the parts of long direct sums, raised when it is too small
+        self._long_rows = 1024
 
     def _run(self, name: str, *args, n_threads: int) -> None:
         phase(name, self.order, self._log)(*args, n_threads=n_threads)
@@ -337,10 +339,8 @@ class DeviceFMM:
                 local,
                 n_threads=int(hi - lo),
             )
-        status = xp.zeros(1, dtype=np.int64)
         unit, width = self._charge_unit, self._width
-        self._run(
-            "evaluate",
+        particles = (
             self.perm,
             self._sorted,
             self._rel,
@@ -349,20 +349,48 @@ class DeviceFMM:
             cells["half"],
             cells["start"],
             cells["end"],
-            local,
-            p2p_rows,
-            p2p_partners,
-            softening,
-            1 if potential else 0,
+        )
+        near = (p2p_rows, p2p_partners, softening, 1 if potential else 0)
+        scales = (
             unit if self._log else unit / width,
             unit / width if self._log else unit / width**2,
-            # ln r^2 = ln (r / width)^2 + 2 ln width
-            -2.0 * float(np.log(width)) if self._log else 0.0,
-            self._charge_sum,
-            phi,
-            field,
-            status,
-            n_threads=n,
         )
-        _check(status)
+        while True:
+            more = xp.empty((self._long_rows, 2), dtype=np.int32)
+            status = xp.zeros(2, dtype=np.int64)
+            self._run(
+                "evaluate",
+                *particles,
+                local,
+                *near,
+                *scales,
+                # ln r^2 = ln (r / width)^2 + 2 ln width
+                -2.0 * float(np.log(width)) if self._log else 0.0,
+                self._charge_sum,
+                more,
+                phi,
+                field,
+                status,
+                n_threads=n,
+            )
+            summary = _host(status)
+            _check(summary)
+            count = int(summary[1])
+            if count <= self._long_rows:
+                break
+            self._long_rows = count + count // 2
+        if count:
+            self._run(
+                "long_rows",
+                *particles,
+                *near,
+                *scales,
+                more,
+                count,
+                phi,
+                field,
+                status,
+                n_threads=count,
+            )
+            _check(_host(status))
         return phi, field
