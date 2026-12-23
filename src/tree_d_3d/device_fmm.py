@@ -95,6 +95,9 @@ class DeviceFMM:
         self._m2l_table = xp.asarray(np.ascontiguousarray(table), dtype=np.float32)
         # list sizes per cell, raised when a list overflows
         self._per_cell = np.array([20.0, 16.0, 12.0])
+        # threads of a traversal generation (0: not known yet), and their number
+        self._frontier = 0
+        self._generations = 8
         # room for the parts of long direct sums, raised when it is too small
         self._long_rows = 1024
 
@@ -238,44 +241,49 @@ class DeviceFMM:
         n_rows = self.node_count + 1
         while True:
             capacity = (self._per_cell * self.node_count).astype(int) + 64
-            m2l, p2p, frontier, following = (
+            m2l, p2p, *frontiers = (
                 xp.empty((int(capacity[k]), 2), dtype=np.int32) for k in (0, 1, 2, 2)
             )
             m2l_rows, p2p_rows = (xp.zeros(n_rows, dtype=np.int32) for _ in range(2))
-            counts = xp.zeros(4, dtype=np.int32)
-            frontier[0] = 0
-            n_frontier = 1
-            while n_frontier:
-                counts[2] = 0
-                self._run(
-                    "traverse",
-                    cells["center"],
-                    cells["half"],
-                    cells["start"],
-                    cells["end"],
-                    cells["child"],
+            # M2L, P2P, overflow, largest frontier, sizes of the two frontiers
+            counts = xp.zeros(6, dtype=np.int32)
+            frontiers[0][0] = 0
+            counts[4] = 1
+            n_threads = min(int(capacity[2]), self._frontier or int(capacity[2]))
+            generation = [
+                phase("traverse", self.order, self._log).bind(
+                    *(cells[k] for k in ("center", "half", "start", "end", "child")),
                     theta,
-                    frontier,
-                    n_frontier,
-                    following,
+                    frontiers[k],
+                    k,
+                    frontiers[1 - k],
                     m2l,
                     p2p,
                     m2l_rows,
                     p2p_rows,
                     counts,
-                    n_threads=n_frontier,
+                    n_threads=n_threads,
                 )
+                for k in (0, 1)
+            ]
+            done = 0
+            while True:
+                # as many generations as the last time, then two by two until none is left
+                for _ in range(max(self._generations - done, 2)):
+                    counts[5 - done % 2] = 0
+                    generation[done % 2].launch()
+                    done += 1
                 sizes = _host(counts)
-                if sizes[3]:
+                if sizes[2] or not sizes[4 + done % 2]:
                     break
-                n_frontier = int(sizes[2])
-                frontier, following = following, frontier
-            if not sizes[3]:
+            if not sizes[2]:
+                self._generations = done
+                self._frontier = int(1.25 * sizes[3]) + 128
                 break
-            self._per_cell = np.maximum(
-                self._per_cell * np.where(sizes[:3] > capacity - 10, 2.0, 1.0),
-                1.2 * sizes[:3] / self.node_count,
-            )
+            found = np.array([sizes[0], sizes[1], sizes[3]]) / self.node_count
+            full = found * self.node_count > capacity - 10
+            self._per_cell = np.where(full, 2.0 * found, self._per_cell)
+            self._frontier = 0
         self.fmm_pairs = (int(sizes[0]), int(sizes[1]))
         lists = []
         for pairs, size, rows in (

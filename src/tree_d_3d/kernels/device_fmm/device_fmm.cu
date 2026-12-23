@@ -214,23 +214,32 @@ extern "C" __global__ void device_fmm_m2m(
 __device__ __forceinline__ int reserve(int* count, int n) { return atomicAdd(count, n); }
 
 // One generation of the dual traversal (see fmm_traverse): the frontier's pairs go to the
-// M2L list, the P2P list or, split, to the next frontier.  counts: M2L, P2P, next frontier,
-// overflow.  m2l_rows / p2p_rows count the partners of every cell.
+// M2L list, the P2P list or, split, to the next frontier.  counts: M2L, P2P, overflow, the
+// largest frontier, the size of frontier 0, of frontier 1.  The kernel reads the size of its
+// frontier, number `from`, itself, so the host launches the generations without waiting for
+// them; a frontier larger than the launch counts as overflow.  m2l_rows / p2p_rows count the
+// partners of every cell.
 extern "C" __global__ void device_fmm_traverse(
     CArray2D<double> center, CArray1D<float> half, CArray1D<int> start, CArray1D<int> end,
-    CArray1D<int> child, float theta, CArray2D<int> frontier, long long n_frontier,
+    CArray1D<int> child, float theta, CArray2D<int> frontier, int from,
     CArray2D<int> next, CArray2D<int> m2l, CArray2D<int> p2p, CArray1D<int> m2l_rows,
     CArray1D<int> p2p_rows, CArray1D<int> counts) {
     const long long k = THREAD;
-    if (k >= n_frontier) return;
+    const int n_frontier = counts(4 + from);
+    int* n_next = &counts(5 - from);
+    if (k == 0) {
+        if (n_frontier > counts(3)) counts(3) = n_frontier;
+        if (n_frontier > (long long)gridDim.x * blockDim.x) counts(2) = 1;
+    }
+    if (k >= n_frontier || k >= frontier.shape[0]) return;
     const int a = frontier(k, 0), b = frontier(k, 1);
     if (end(a) == start(a) || end(b) == start(b)) return;
     const bool leaf_a = child(a) < 0, leaf_b = child(b) < 0;
     if (a == b && !leaf_a) {
         const int first = child(a);
-        int i = reserve(&counts(2), 10);
+        int i = reserve(n_next, 10);
         if (i + 10 > next.shape[0]) {
-            counts(3) = 1;
+            counts(2) = 1;
             return;
         }
         for (int c = 0; c < 4; ++c)
@@ -248,7 +257,7 @@ extern "C" __global__ void device_fmm_traverse(
         if (radii * radii < theta * theta * (dx * dx + dy * dy)) {
             const int i = reserve(&counts(0), 1);
             if (i >= m2l.shape[0]) {
-                counts(3) = 1;
+                counts(2) = 1;
                 return;
             }
             m2l(i, 0) = a;
@@ -261,7 +270,7 @@ extern "C" __global__ void device_fmm_traverse(
     if (leaf_a && leaf_b) {
         const int i = reserve(&counts(1), 1);
         if (i >= p2p.shape[0]) {
-            counts(3) = 1;
+            counts(2) = 1;
             return;
         }
         p2p(i, 0) = a;
@@ -270,9 +279,9 @@ extern "C" __global__ void device_fmm_traverse(
         if (a != b) atomicAdd(&p2p_rows(b), 1);
         return;
     }
-    const int i = reserve(&counts(2), 4);
+    const int i = reserve(n_next, 4);
     if (i + 4 > next.shape[0]) {
-        counts(3) = 1;
+        counts(2) = 1;
         return;
     }
     const bool split_a = leaf_b || (!leaf_a && half(a) >= half(b));
