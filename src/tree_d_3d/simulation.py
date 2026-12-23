@@ -297,8 +297,11 @@ class ElectrostaticSimulation:
     computes their fields in float32 (``precision=None`` or ``"float32"``; positions
     and velocities stay float64). Reading ``positions``, a body's ``pos`` or any other
     particle attribute brings the particles back to the host, and the next step takes
-    them to the GPU again. ``precision="float64"`` keeps the particles on the host and
-    uses `FlatQuadtree`.
+    them to the GPU again: read the attribute again after a step before using or
+    changing it, since an array kept from before is out of date and changes to it are
+    lost. Steps that absorb a particle, and all steps with
+    ``absorbing_objects``, go through the host as well. ``precision="float64"`` keeps
+    the particles on the host and uses `FlatQuadtree`.
 
     ``comm``, an MPI communicator, shares the particles out over its ranks: each
     rank passes its own bodies, gathers everyone's to build the whole tree and
