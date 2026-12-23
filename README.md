@@ -226,7 +226,7 @@ diffusion-limited resolving power.
 ## Development
 
 ``` bash
-make lint        # ruff check, ruff format --check, pyright
+make lint        # the pre-commit hooks on every file, and pyright
 make test        # pytest with coverage
 ```
 
