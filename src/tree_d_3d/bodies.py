@@ -62,12 +62,6 @@ class ChargedBody:
         lambda self, value: self._state("_fixed").__setitem__(self._index, value),
     )
 
-    def _state(self, name: str) -> np.ndarray:
-        """The array ``name`` that holds this body, brought back from the GPU if needed."""
-        if self._owner is not None:
-            self._owner._expose()
-        return getattr(self, name)
-
     def _bind(self, pos, vel, force, mass, charge, fixed, index, owner=None) -> None:
         self._owner = owner
         self._pos, self._vel, self._force = pos, vel, force
@@ -106,6 +100,12 @@ class ChargedBody:
             np.array([bool(fixed)]),
             0,
         )
+
+    def _state(self, name: str) -> np.ndarray:
+        """The array ``name`` that holds this body, brought back from the GPU if needed."""
+        if self._owner is not None:
+            self._owner._expose()
+        return getattr(self, name)
 
     def reset_force(self) -> None:
         self.force.fill(0.0)

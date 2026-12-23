@@ -35,7 +35,7 @@
 #else
 #define NC ((ORDER + 1) * (ORDER + 2) / 2)
 #endif
-#define CLOSE (1.0f / 256.0f)
+#define CLOSE (1.0f / 64.0f)
 
 #define THREAD (blockDim.x * (long long)blockIdx.x + threadIdx.x)
 
@@ -231,7 +231,8 @@ extern "C" __global__ void device_fmm_traverse(
         if (n_frontier > counts(3)) counts(3) = n_frontier;
         if (n_frontier > (long long)gridDim.x * blockDim.x) counts(2) = 1;
     }
-    if (k >= n_frontier || k >= frontier.shape[0]) return;
+    // after an overflow the frontier has gaps: the host starts again with longer lists
+    if (k >= n_frontier || counts(2) != 0) return;
     const int a = frontier(k, 0), b = frontier(k, 1);
     if (end(a) == start(a) || end(b) == start(b)) return;
     const bool leaf_a = child(a) < 0, leaf_b = child(b) < 0;

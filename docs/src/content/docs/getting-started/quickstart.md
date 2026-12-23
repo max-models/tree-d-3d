@@ -46,6 +46,31 @@ print(sim.get_total_energy())
 On the CuPy backend (`cunumpy.use_backend("cupy")`) the trees and direct sums take and
 return CuPy arrays and run the CUDA kernels.
 
+`ElectrostaticSimulation` keeps its particles on the GPU there and computes their fields in
+single precision with `DeviceFMM`, for point and line charges:
+
+```python
+import cunumpy as xp
+
+with xp.use_backend("cupy"):
+    sim = ElectrostaticSimulation(
+        bodies,
+        Quad(0.0, 0.0, 1.0),
+        k_e=1.0,
+        softening=1e-3,
+        dt=1e-4,
+        direct_threshold=100,
+    )
+    for _ in range(100):
+        sim.step()
+    print(sim.positions)  # back on the host
+```
+
+The field error is that of the float64 FMM at the same `theta` and `order`, down to about
+1e-6. `precision="float64"` keeps the particles on the host and uses `FlatQuadtree`. Reading
+`sim.positions`, a body's `pos` or another particle attribute copies the particles to the host
+and back, so do it only when you need them. `python benchmarks/device_step.py` times a step on
+the CPU and the GPU.
 
 Fields are returned without the Coulomb constant: multiply by `tree_d_3d.K_E` for SI units.
 The simulation includes it (`k_e=tree_d_3d.K_E` by default).

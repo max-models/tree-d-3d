@@ -327,103 +327,6 @@ class ElectrostaticSimulation:
             (vel[1], -vel[0])
         )
 
-    def _expose(self) -> None:
-        """Before anyone outside reads or writes the host arrays."""
-        self._pull()
-        self._host_touched = True
-
-    def _leave_device(self) -> None:
-        """Continue on the host: its arrays become the particles' only state."""
-        if self._device is None:
-            return
-        self._pull()
-        self._device = None
-        self._field_state = None
-        self._tree = None
-
-    def _on_device(self) -> bool:
-        """Whether the steps run on the GPU: the single-precision FMM on the CuPy backend."""
-        if (
-            self.precision != "float32"
-            or xp.get_backend() != "cupy"
-            or collectives.is_parallel(self.comm)
-        ):
-            return False
-        charged = self._charged()
-        return bool(charged) and self._choose_method(charged) == "fmm"
-
-    def _charged(self) -> int:
-        if self._device is not None and not self._host_touched:
-            return self._device.charged
-        return int(np.count_nonzero(self._charges))
-
-    def _to_device(self) -> DeviceParticles:
-        """The particles on the GPU, with the host's changes since the last step."""
-        arrays = (
-            self._positions,
-            self._velocities,
-            self._masses,
-            self._charges,
-            self._fixed,
-        )
-        if (
-            self._device is None
-            or self._device.positions.shape != self._positions.shape
-        ):
-            self._device = DeviceParticles(*arrays)
-        elif self._host_touched:
-            self._device.update(*arrays)
-        self._host_touched = False
-        return self._device
-
-    def _device_fields(self, potential: bool) -> DeviceParticles:
-        """The fields of the particles on the GPU."""
-        device = self._to_device()
-        if device.field is None or (potential and device.phi is None):
-            self._cover(*device.extent())
-        device.compute_fields(
-            self.bounds,
-            theta=self.theta,
-            softening=self.softening,
-            potential=potential,
-            kernel=self.kernel,
-            order=self.order,
-            leaf_capacity=self.leaf_capacity,
-            max_depth=self.max_depth,
-            symmetric=self.symmetric,
-        )
-        self._tree = device.solver
-        return device
-
-    def _device_step(self) -> DeviceFMM | FlatQuadtree | None:
-        """`step` with the particles on the GPU; they return to the host to be absorbed."""
-        device = self._device_fields(potential=False)
-        start = None
-        if self._objects:
-            self._pull()
-            start = self._positions.copy()
-        device.kick_drift(self.k_e, self.B_z, self.dt)
-        self._device_ahead = True
-        if self._objects or self._walls:
-            lo, hi = device.extent()
-            beyond = any(
-                (hi if sign > 0 else -lo)[axis] > sign * value
-                for _, axis, sign, value in self._walls
-            )
-            if self._objects or beyond:
-                self._pull()
-                self._absorb(start)
-        if not self._on_device():
-            # absorption left too few charges for the FMM
-            self._leave_device()
-            tree = self.compute_fields(include_fixed=False, potential=False)
-            self._final_kick()
-            return tree
-        device = self._device_fields(potential=False)
-        device.kick(self.k_e, self.dt)
-        self._device_ahead = True
-        return self._tree
-
     def _adopt(self) -> None:
         """Move body state into ``(2, N)`` arrays and point each body at its column."""
         self._pull()
@@ -565,6 +468,25 @@ class ElectrostaticSimulation:
             name[free] = entered[free]
         return name != "", name
 
+    def _parse_precision(self, precision: str | None) -> str:
+        """The precision of the FMM: by default float32 on the GPU, else float64."""
+        gpu = xp.get_backend() == "cupy" and not collectives.is_parallel(self.comm)
+        fits = self.order <= MAX_DEVICE_ORDER[self.kernel]
+        if precision is None:
+            return "float32" if gpu and fits else "float64"
+        if precision not in _PRECISIONS:
+            raise ValueError(f"precision must be one of {_PRECISIONS}")
+        if precision == "float32":
+            if not gpu:
+                raise ValueError(
+                    "precision='float32' needs the CuPy backend and one process"
+                )
+            if not fits:
+                raise ValueError(
+                    f"precision='float32' takes orders up to {MAX_DEVICE_ORDER[self.kernel]}"
+                )
+        return precision
+
     def __init__(
         self,
         bodies: Sequence[ChargedBody],
@@ -650,36 +572,102 @@ class ElectrostaticSimulation:
                 "absorbing objects"
             )
 
-    def _parse_precision(self, precision: str | None) -> str:
-        """The precision of the FMM: by default float32 on the GPU, else float64."""
-        gpu = xp.get_backend() == "cupy" and not collectives.is_parallel(self.comm)
-        fits = self.order <= MAX_DEVICE_ORDER[self.kernel]
-        if precision is None:
-            return "float32" if gpu and fits else "float64"
-        if precision not in _PRECISIONS:
-            raise ValueError(f"precision must be one of {_PRECISIONS}")
-        if precision == "float32":
-            if not gpu:
-                raise ValueError(
-                    "precision='float32' needs the CuPy backend and one process"
-                )
-            if not fits:
-                raise ValueError(
-                    f"precision='float32' takes orders up to {MAX_DEVICE_ORDER[self.kernel]}"
-                )
-        return precision
+    def _expose(self) -> None:
+        """Before anyone outside reads or writes the host arrays."""
+        self._pull()
+        self._host_touched = True
 
-    @property
-    def num_particles(self) -> int:
-        return self._positions.shape[1]
+    def _leave_device(self) -> None:
+        """Continue on the host: its arrays become the particles' only state."""
+        if self._device is None:
+            return
+        self._pull()
+        self._device = None
+        self._field_state = None
+        self._tree = None
 
-    @property
-    def absorbing_walls(self) -> dict[str, float]:
-        return {name: value for name, _, _, value in self._walls}
+    def _charged(self) -> int:
+        if self._device is not None and not self._host_touched:
+            return self._device.charged
+        return int(np.count_nonzero(self._charges))
 
-    @property
-    def absorbing_objects(self) -> dict[str, Shape]:
-        return dict(self._objects)
+    def _choose_method(self, charged: int) -> str:
+        """The field method for a number of charged particles."""
+        if self.method != "auto":
+            return self.method
+        if self.theta == 0 or charged <= self.direct_threshold:
+            return "direct"
+        # the Coulomb FMM runs in one process, on the GPU in float32 only; otherwise the
+        # tree walk does (MPI ranks share its targets)
+        coulomb_fmm = (
+            xp.get_backend() != "cupy" or self.precision == "float32"
+        ) and not collectives.is_parallel(self.comm)
+        if self.theta < 1 and (self.kernel == "log" or coulomb_fmm):
+            return "fmm"
+        return "tree"
+
+    def _on_device(self) -> bool:
+        """Whether the steps run on the GPU: the single-precision FMM on the CuPy backend."""
+        if (
+            self.precision != "float32"
+            or xp.get_backend() != "cupy"
+            or collectives.is_parallel(self.comm)
+        ):
+            return False
+        charged = self._charged()
+        return bool(charged) and self._choose_method(charged) == "fmm"
+
+    def _to_device(self) -> DeviceParticles:
+        """The particles on the GPU, with the host's changes since the last step."""
+        arrays = (
+            self._positions,
+            self._velocities,
+            self._masses,
+            self._charges,
+            self._fixed,
+        )
+        if (
+            self._device is None
+            or self._device.positions.shape != self._positions.shape
+        ):
+            self._device = DeviceParticles(*arrays)
+        elif self._host_touched:
+            self._device.update(*arrays)
+        self._host_touched = False
+        return self._device
+
+    def _cover(self, low: np.ndarray, high: np.ndarray) -> None:
+        """Enlarge the bounds to hold ``low`` to ``high``, the particles' extent."""
+        if not np.all(np.isfinite((low, high))):
+            raise ValueError("Particle positions must be finite; reduce dt")
+        b = self.bounds
+        lo = np.minimum(low, [b.xmid - b.half, b.ymid - b.half])
+        hi = np.maximum(high, [b.xmid + b.half, b.ymid + b.half])
+        if np.any(lo < (b.xmid - b.half, b.ymid - b.half)) or np.any(
+            hi > (b.xmid + b.half, b.ymid + b.half)
+        ):
+            center = lo / 2 + hi / 2
+            half = np.max(hi / 2 - lo / 2) * (1 + 1e-12)
+            self.bounds = Quad(float(center[0]), float(center[1]), float(half))
+
+    def _device_fields(self, potential: bool) -> DeviceParticles:
+        """The fields of the particles on the GPU."""
+        device = self._to_device()
+        if device.field is None or (potential and device.phi is None):
+            self._cover(*device.extent())
+        device.compute_fields(
+            self.bounds,
+            theta=self.theta,
+            softening=self.softening,
+            potential=potential,
+            kernel=self.kernel,
+            order=self.order,
+            leaf_capacity=self.leaf_capacity,
+            max_depth=self.max_depth,
+            symmetric=self.symmetric,
+        )
+        self._tree = device.solver
+        return device
 
     def _absorb(self, start: np.ndarray | None = None) -> None:
         """Remove particles beyond a wall or inside an object and record them.
@@ -742,26 +730,62 @@ class ElectrostaticSimulation:
         self._sources = None
         self._tree = None
 
+    def _final_kick(self) -> None:
+        """The second electric half-kick, and the total forces, on the host."""
+        vel = self._velocities
+        mobile = ~self._fixed
+        inv_mass = 1 / self._masses[mobile]
+        vel[:, mobile] += 0.5 * self.dt * self._electric[:, mobile] * inv_mass
+        self._forces[:] = self._electric + self._charges * self.B_z * np.stack(
+            (vel[1], -vel[0])
+        )
+
+    def _device_step(self) -> DeviceFMM | FlatQuadtree | None:
+        """`step` with the particles on the GPU; they return to the host to be absorbed."""
+        device = self._device_fields(potential=False)
+        start = None
+        if self._objects:
+            self._pull()
+            start = self._positions.copy()
+        device.kick_drift(self.k_e, self.B_z, self.dt)
+        self._device_ahead = True
+        if self._objects or self._walls:
+            lo, hi = device.extent()
+            beyond = any(
+                (hi if sign > 0 else -lo)[axis] > sign * value
+                for _, axis, sign, value in self._walls
+            )
+            if self._objects or beyond:
+                self._pull()
+                self._absorb(start)
+        if not self._on_device():
+            # absorption left too few charges for the FMM
+            self._leave_device()
+            tree = self.compute_fields(include_fixed=False, potential=False)
+            self._final_kick()
+            return tree
+        device = self._device_fields(potential=False)
+        device.kick(self.k_e, self.dt)
+        self._device_ahead = True
+        return self._tree
+
+    @property
+    def num_particles(self) -> int:
+        return self._positions.shape[1]
+
+    @property
+    def absorbing_walls(self) -> dict[str, float]:
+        return {name: value for name, _, _, value in self._walls}
+
+    @property
+    def absorbing_objects(self) -> dict[str, Shape]:
+        return dict(self._objects)
+
     def _resolve_method(self, charges: np.ndarray | None = None) -> str:
         """The field method; ``charges`` are all ranks' (default: this rank's)."""
         return self._choose_method(
             int(np.count_nonzero(self._charges if charges is None else charges))
         )
-
-    def _choose_method(self, charged: int) -> str:
-        """The field method for a number of charged particles."""
-        if self.method != "auto":
-            return self.method
-        if self.theta == 0 or charged <= self.direct_threshold:
-            return "direct"
-        # the Coulomb FMM runs in one process, on the GPU in float32 only; otherwise the
-        # tree walk does (MPI ranks share its targets)
-        coulomb_fmm = (
-            xp.get_backend() != "cupy" or self.precision == "float32"
-        ) and not collectives.is_parallel(self.comm)
-        if self.theta < 1 and (self.kernel == "log" or coulomb_fmm):
-            return "fmm"
-        return "tree"
 
     def _parameters(self) -> tuple:
         return (
@@ -810,20 +834,6 @@ class ElectrostaticSimulation:
         if not points.shape[1]:
             return
         self._cover(points.min(axis=1), points.max(axis=1))
-
-    def _cover(self, low: np.ndarray, high: np.ndarray) -> None:
-        """Enlarge the bounds to hold ``low`` to ``high``, the particles' extent."""
-        if not np.all(np.isfinite((low, high))):
-            raise ValueError("Particle positions must be finite; reduce dt")
-        b = self.bounds
-        lo = np.minimum(low, [b.xmid - b.half, b.ymid - b.half])
-        hi = np.maximum(high, [b.xmid + b.half, b.ymid + b.half])
-        if np.any(lo < (b.xmid - b.half, b.ymid - b.half)) or np.any(
-            hi > (b.xmid + b.half, b.ymid + b.half)
-        ):
-            center = lo / 2 + hi / 2
-            half = np.max(hi / 2 - lo / 2) * (1 + 1e-12)
-            self.bounds = Quad(float(center[0]), float(center[1]), float(half))
 
     def _make_tree(self, sources) -> FlatQuadtree:
         positions, charges, _ = sources
@@ -874,6 +884,7 @@ class ElectrostaticSimulation:
         assert self._sources is not None  # set by compute_fields
         positions, charges, offset = self._sources
         if self._tree is not None:
+            assert isinstance(self._tree, FlatQuadtree)  # _leave_device ran
             phi, field = self._tree.evaluate(
                 self._positions[:, targets],
                 exclude=offset + targets,
@@ -1040,16 +1051,6 @@ class ElectrostaticSimulation:
         self.current_time += self.dt
         self.iteration += 1
         return tree
-
-    def _final_kick(self) -> None:
-        """The second electric half-kick, and the total forces, on the host."""
-        vel = self._velocities
-        mobile = ~self._fixed
-        inv_mass = 1 / self._masses[mobile]
-        vel[:, mobile] += 0.5 * self.dt * self._electric[:, mobile] * inv_mass
-        self._forces[:] = self._electric + self._charges * self.B_z * np.stack(
-            (vel[1], -vel[0])
-        )
 
     def get_kinetic_energy(self) -> float:
         self._pull()

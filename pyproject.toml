@@ -21,7 +21,7 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Physics",
 ]
 dependencies = [
-  "cunumpy>=0.7.2",
+  "cunumpy>=0.8.0",
   "maybempi>=0.1.2",
   "methodcard",
   "numpy",
@@ -107,6 +107,9 @@ markers = [ "convergence: an order-of-accuracy test of a method card" ]
 [tool.coverage.run]
 source = [ "tree_d_3d" ]
 omit = [ "*/tests/*" ]
+# the CuPy path is tested in child processes on the fake CuPy
+patch = [ "subprocess" ]
+parallel = true
 
 [tool.coverage.report]
 show_missing = true

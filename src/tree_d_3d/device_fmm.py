@@ -280,7 +280,9 @@ class DeviceFMM:
                 self._generations = done
                 self._frontier = int(1.25 * sizes[3]) + 128
                 break
-            found = np.array([sizes[0], sizes[1], sizes[3]]) / self.node_count
+            # the frontier that overflowed last is not in sizes[3] yet
+            frontier = max(sizes[3:])
+            found = np.array([sizes[0], sizes[1], frontier]) / self.node_count
             full = found * self.node_count > capacity - 10
             self._per_cell = np.where(full, 2.0 * found, self._per_cell)
             self._frontier = 0

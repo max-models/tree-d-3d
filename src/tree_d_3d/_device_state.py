@@ -15,29 +15,29 @@ class DeviceParticles:
     """Positions, velocities and fields of every particle as device arrays.
 
     `field` and `phi` are the raw sums of `DeviceFMM` (without ``k_e``) at `positions`, or
-    None when they have to be computed.
+    None when they have to be computed. The arrays are copies, never views of the host's.
     """
+
+    def _set_rest(self, velocities, masses, charges, fixed) -> None:
+        self.velocities = xp.array(velocities)
+        self.masses = xp.array(masses)
+        self.charges = xp.array(charges)
+        self.fixed = xp.array(fixed)
+        self.charge_to_mass = self.charges / self.masses
+        #: number of charged particles, for the choice of the field method
+        self.charged = int(np.count_nonzero(charges))
 
     def __init__(self, positions, velocities, masses, charges, fixed) -> None:
         self.field = None
         self.phi = None
         self.solver: DeviceFMM | None = None
         self._settings: tuple | None = None
-        self.positions = xp.asarray(positions)
+        self.positions = xp.array(positions)
         self._set_rest(velocities, masses, charges, fixed)
-
-    def _set_rest(self, velocities, masses, charges, fixed) -> None:
-        self.velocities = xp.asarray(velocities)
-        self.masses = xp.asarray(masses)
-        self.charges = xp.asarray(charges)
-        self.fixed = xp.asarray(fixed)
-        self.charge_to_mass = self.charges / self.masses
-        #: number of charged particles, for the choice of the field method
-        self.charged = int(np.count_nonzero(charges))
 
     def update(self, positions, velocities, masses, charges, fixed) -> None:
         """Take the host's arrays; the fields stay if positions and charges are the same."""
-        new_positions, new_charges = xp.asarray(positions), xp.asarray(charges)
+        new_positions, new_charges = xp.array(positions), xp.array(charges)
         same = bool(
             (new_positions == self.positions).all()
             & (new_charges == self.charges).all()
