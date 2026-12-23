@@ -15,6 +15,9 @@ The particles move in a plane for now; full 3D, on an octree, is planned.
   single-layer boundary-integral (panel) method, with `conductors_from_shape`
   panelling any 2D `simgeometry` shape, in free space, periodic along y
   (`periodic_log_kernel`) or beside a Neumann or Dirichlet `Face`.
+* `conformal_defects`, `loop_defects` and `remove_net_force_and_torque`: exact
+  identities of the self-field, as an O(N) test of tree and FMM fields without a
+  direct sum, and forces that keep linear and angular momentum.
 * `tree_d_3d.gravity`: the classic gravitational Barnes-Hut N-body code.
 
 The compiled kernels are in `tree_d_3d.kernels`.
@@ -39,6 +42,11 @@ from tree_d_3d.electrodes import (
     segment_field,
 )
 from tree_d_3d.flat_tree import FlatNode, FlatQuadtree, direct_field
+from tree_d_3d.identities import (
+    conformal_defects,
+    loop_defects,
+    remove_net_force_and_torque,
+)
 from tree_d_3d.kernels import kernels_compiled
 from tree_d_3d.quad import Quad
 from tree_d_3d.reference import ReferenceNode, ReferenceQuadtree
@@ -66,8 +74,11 @@ __all__ = [
     "ReferenceQuadtree",
     "TabulatedField",
     "conductors_from_shape",
+    "conformal_defects",
     "direct_field",
     "kernels_compiled",
+    "loop_defects",
     "periodic_log_kernel",
+    "remove_net_force_and_torque",
     "segment_field",
 ]

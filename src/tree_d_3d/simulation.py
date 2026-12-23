@@ -433,6 +433,7 @@ class ElectrostaticSimulation:
         order: int | None = None,
         reference_radius: float = 1.0,
         symmetric: bool = False,
+        square: bool = False,
         comm=None,
     ) -> None:
         self.bodies = list(bodies)
@@ -449,6 +450,7 @@ class ElectrostaticSimulation:
             kernel=kernel,
             order=order,
             symmetric=symmetric,
+            square=square,
         )
         if method not in _METHODS:
             raise ValueError(f"method must be one of {_METHODS}")
@@ -460,6 +462,8 @@ class ElectrostaticSimulation:
         self.order = int(order)
         #: symmetric FMM truncation: exactly antisymmetric pair forces (``kernel="log"``).
         self.symmetric = bool(symmetric)
+        #: FMM translations optimal on square cells (``kernel="log"``, NumPy arrays).
+        self.square = bool(square)
         self.reference_radius = _finite(
             "reference_radius", reference_radius, positive=True
         )
@@ -652,6 +656,7 @@ class ElectrostaticSimulation:
             kernel=self.kernel,
             order=self.order,
             symmetric=self.symmetric,
+            square=self.square,
             comm=self.comm,
         )
 

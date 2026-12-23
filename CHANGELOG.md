@@ -7,6 +7,17 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `FlatQuadtree(square=True)` and `ElectrostaticSimulation(square=True)`: FMM translations for
+  line charges that are optimal on the square cells of the tree instead of on disks. The same
+  moments and order with a median 1.6x (order 8), 2.5x (order 12) and 7x (order 18) less rms
+  error, nothing up to order 4; the M2L matrices are tabulated by cell-pair class (new kernels
+  `m2l_classes` and `fmm_m2l_table_host`) and the FMM takes 5-10% less time on one core.
+  NumPy arrays only; `fmm_at` keeps the usual translations.
+- `conformal_defects` and `loop_defects`: exact O(N) identities of the self-field (force, torque,
+  virial, special conformal maps, and for line charges the loop equations of every power) that
+  test a tree or FMM field without a direct sum. `remove_net_force_and_torque` keeps the linear
+  and angular momentum of an isolated system to round-off.
+- A test that the scratch arrays of the OpenMP kernels are private to each thread.
 - tree-d-3d runs in the browser with Pyodide, and a live demo page in the docs builds a
   quadtree there: sliders for the particles, leaf capacity, opening angle and a target redraw
   the cells, the target's Barnes-Hut walk and the field errors against the direct sum. It uses
