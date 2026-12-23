@@ -6,7 +6,7 @@ One CUDA file with an entry point per phase, compiled per expansion order and in
 
 from __future__ import annotations
 
-from functools import lru_cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 import cunumpy as xp
@@ -27,7 +27,7 @@ PHASES = (
 _FOLDER = Path(__file__).resolve().parent
 
 
-@lru_cache(maxsize=None)
+@cache
 def phase(name: str, order: int, log: bool):
     """The kernel of one phase for expansions of ``order``, for line charges if ``log``."""
     if name not in PHASES:

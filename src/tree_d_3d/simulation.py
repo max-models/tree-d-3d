@@ -11,10 +11,12 @@ import scope_profiler as sp
 from maybempi import collectives
 from methodcard import ConvergenceProblem, Rule, method
 
+from tree_d_3d._device_state import DeviceParticles
 from tree_d_3d._profiling import _PROFILE_TAGS
 from tree_d_3d._utils import _check, _device, _finite, _host
 from tree_d_3d.bodies import ChargedBody
 from tree_d_3d.constants import K_E
+from tree_d_3d.device_fmm import MAX_DEVICE_ORDER, DeviceFMM
 from tree_d_3d.flat_tree import COULOMB_ORDER, FlatQuadtree, direct_field
 from tree_d_3d.kernels import _kernels
 from tree_d_3d.quad import Quad
@@ -27,6 +29,7 @@ DIRECT_THRESHOLD: int = 1000
 
 
 _METHODS = ("auto", "tree", "direct", "fmm")
+_PRECISIONS = ("float32", "float64")
 
 # name -> (axis, sign): a particle is beyond the wall when
 # sign * (coordinate - wall) > 0.
@@ -115,6 +118,24 @@ class AbsorbedParticles:
 
     def __len__(self) -> int:
         return len(self.bodies)
+
+
+def _particle_array(name: str, doc: str) -> property:
+    """A particle array of the simulation, on the host and current whenever it is read.
+
+    Whoever reads it may also write to it, so the GPU takes the arrays again before
+    the next step.
+    """
+
+    def get(self) -> np.ndarray:
+        self._expose()
+        return getattr(self, name)
+
+    def put(self, value) -> None:
+        self._expose()
+        setattr(self, name, value)
+
+    return property(get, put, doc=doc)
 
 
 def _drift_rules() -> dict:
@@ -262,8 +283,8 @@ class ElectrostaticSimulation:
     with ``r_0 = reference_radius``, which shifts the potential energy but
     not the forces. ``method="fmm"`` is the O(N) fast multipole method of
     `FlatQuadtree.fmm`, which ``"auto"`` selects above ``direct_threshold``
-    for ``theta < 1`` (for point charges on the CPU of one process only: on the
-    GPU and on MPI ranks it walks the tree). ``order`` is the expansion order: complex terms for line charges
+    for ``theta < 1`` (for point charges in one process only, and on the GPU
+    in float32 only: otherwise it walks the tree). ``order`` is the expansion order: complex terms for line charges
     (default 18), the total degree of the Cartesian terms for point charges
     (default `tree_d_3d.flat_tree.COULOMB_ORDER`); ``leaf_capacity`` defaults
     to 32 for the FMM and 8 otherwise.
@@ -271,35 +292,163 @@ class ElectrostaticSimulation:
     Finite-theta forces are not pairwise symmetric: check energy and momentum
     convergence.
 
+    On the CuPy backend, above ``direct_threshold`` and for ``theta < 1``, the
+    particles stay on the GPU from step to step and `tree_d_3d.device_fmm.DeviceFMM`
+    computes their fields in float32 (``precision=None`` or ``"float32"``; positions
+    and velocities stay float64). Reading ``positions``, a body's ``pos`` or any other
+    particle attribute brings the particles back to the host, and the next step takes
+    them to the GPU again. ``precision="float64"`` keeps the particles on the host and
+    uses `FlatQuadtree`.
+
     ``comm``, an MPI communicator, shares the particles out over its ranks: each
     rank passes its own bodies, gathers everyone's to build the whole tree and
     evaluates its own (`maybempi.collectives`). The diagnostics are sums over the
     ranks, so every rank must call them.
     """
 
+    positions = _particle_array("_positions", "Positions ``(2, N)``.")
+    velocities = _particle_array("_velocities", "Velocities ``(2, N)``.")
+    forces = _particle_array("_forces", "Total forces ``(2, N)`` of the last step.")
+    masses = _particle_array("_masses", "Masses ``(N,)``.")
+    charges = _particle_array("_charges", "Charges ``(N,)``.")
+    fixed = _particle_array("_fixed", "Whether each particle never moves, ``(N,)``.")
+
+    def _pull(self) -> None:
+        """Bring the host arrays up to date with the particles on the GPU."""
+        device = self._device
+        if device is None or not self._device_ahead:
+            return
+        self._device_ahead = False
+        self._positions[...] = _host(device.positions)
+        self._velocities[...] = _host(device.velocities)
+        self._electric = device.electric(self.k_e)
+        vel = self._velocities
+        self._forces[...] = self._electric + self._charges * self.B_z * np.stack(
+            (vel[1], -vel[0])
+        )
+
+    def _expose(self) -> None:
+        """Before anyone outside reads or writes the host arrays."""
+        self._pull()
+        self._host_touched = True
+
+    def _leave_device(self) -> None:
+        """Continue on the host: its arrays become the particles' only state."""
+        if self._device is None:
+            return
+        self._pull()
+        self._device = None
+        self._field_state = None
+        self._tree = None
+
+    def _on_device(self) -> bool:
+        """Whether the steps run on the GPU: the single-precision FMM on the CuPy backend."""
+        if (
+            self.precision != "float32"
+            or xp.get_backend() != "cupy"
+            or collectives.is_parallel(self.comm)
+        ):
+            return False
+        charged = self._charged()
+        return bool(charged) and self._choose_method(charged) == "fmm"
+
+    def _charged(self) -> int:
+        if self._device is not None and not self._host_touched:
+            return self._device.charged
+        return int(np.count_nonzero(self._charges))
+
+    def _to_device(self) -> DeviceParticles:
+        """The particles on the GPU, with the host's changes since the last step."""
+        arrays = (
+            self._positions,
+            self._velocities,
+            self._masses,
+            self._charges,
+            self._fixed,
+        )
+        if (
+            self._device is None
+            or self._device.positions.shape != self._positions.shape
+        ):
+            self._device = DeviceParticles(*arrays)
+        elif self._host_touched:
+            self._device.update(*arrays)
+        self._host_touched = False
+        return self._device
+
+    def _device_fields(self, potential: bool) -> DeviceParticles:
+        """The fields of the particles on the GPU."""
+        device = self._to_device()
+        if device.field is None or (potential and device.phi is None):
+            self._cover(*device.extent())
+        device.compute_fields(
+            self.bounds,
+            theta=self.theta,
+            softening=self.softening,
+            potential=potential,
+            kernel=self.kernel,
+            order=self.order,
+            leaf_capacity=self.leaf_capacity,
+            max_depth=self.max_depth,
+            symmetric=self.symmetric,
+        )
+        self._tree = device.solver
+        return device
+
+    def _device_step(self) -> DeviceFMM | FlatQuadtree | None:
+        """`step` with the particles on the GPU; they return to the host to be absorbed."""
+        device = self._device_fields(potential=False)
+        start = None
+        if self._objects:
+            self._pull()
+            start = self._positions.copy()
+        device.kick_drift(self.k_e, self.B_z, self.dt)
+        self._device_ahead = True
+        if self._objects or self._walls:
+            lo, hi = device.extent()
+            beyond = any(
+                (hi if sign > 0 else -lo)[axis] > sign * value
+                for _, axis, sign, value in self._walls
+            )
+            if self._objects or beyond:
+                self._pull()
+                self._absorb(start)
+        if not self._on_device():
+            # absorption left too few charges for the FMM
+            self._leave_device()
+            tree = self.compute_fields(include_fixed=False, potential=False)
+            self._final_kick()
+            return tree
+        device = self._device_fields(potential=False)
+        device.kick(self.k_e, self.dt)
+        self._device_ahead = True
+        return self._tree
+
     def _adopt(self) -> None:
         """Move body state into ``(2, N)`` arrays and point each body at its column."""
+        self._pull()
         n = len(self.bodies)
 
         def columns(name):
             rows = np.array([getattr(b, name) for b in self.bodies], dtype=float)
             return np.ascontiguousarray(rows.reshape(n, 2).T)
 
-        self.positions = columns("pos")
-        self.velocities = columns("vel")
-        self.forces = columns("force")
-        self.masses = np.array([b.mass for b in self.bodies], dtype=float)
-        self.charges = np.array([b.charge for b in self.bodies], dtype=float)
-        self.fixed = np.array([b.fixed for b in self.bodies], dtype=bool)
+        self._positions = columns("pos")
+        self._velocities = columns("vel")
+        self._forces = columns("force")
+        self._masses = np.array([b.mass for b in self.bodies], dtype=float)
+        self._charges = np.array([b.charge for b in self.bodies], dtype=float)
+        self._fixed = np.array([b.fixed for b in self.bodies], dtype=bool)
         for i, body in enumerate(self.bodies):
             body._bind(
-                self.positions,
-                self.velocities,
-                self.forces,
-                self.masses,
-                self.charges,
-                self.fixed,
+                self._positions,
+                self._velocities,
+                self._forces,
+                self._masses,
+                self._charges,
+                self._fixed,
                 i,
+                self,
             )
         self._electric = np.zeros((2, n))
         self._potential = np.zeros(n)
@@ -308,6 +457,9 @@ class ElectrostaticSimulation:
         self._sources = None
         self._fixed_fields_done = False
         self._tree = None
+        self._device = None
+        self._device_ahead = False
+        self._host_touched = True
 
     def _entered_objects(self, start: np.ndarray | None) -> np.ndarray:
         """The name of the object each particle entered first along its step ("": none).
@@ -321,7 +473,7 @@ class ElectrostaticSimulation:
         from simgeometry.kernels.polygon_hits import object_hit_times
         from simgeometry.polygon_objects import polygon_objects
 
-        end = self.positions
+        end = self._positions
         n = end.shape[1]
         names = list(self._objects)
         shapes = list(self._objects.values())
@@ -403,7 +555,7 @@ class ElectrostaticSimulation:
         depth = np.zeros(n)
         name = np.full(n, "", dtype=object)
         for wall, axis, sign, value in self._walls:
-            beyond = sign * (self.positions[axis] - value)
+            beyond = sign * (self._positions[axis] - value)
             deeper = beyond > depth
             depth[deeper] = beyond[deeper]
             name[deeper] = wall
@@ -434,6 +586,7 @@ class ElectrostaticSimulation:
         reference_radius: float = 1.0,
         symmetric: bool = False,
         comm=None,
+        precision: str | None = None,
     ) -> None:
         self.bodies = list(bodies)
         #: the MPI communicator over which the particles are shared out (``None``: one process)
@@ -481,8 +634,12 @@ class ElectrostaticSimulation:
         self.direct_threshold = int(direct_threshold)
         self.current_time = 0.0
         self.iteration = 0
+        self.precision = self._parse_precision(precision)
         self._walls = _parse_walls(absorbing_walls or {})
         self._objects = _parse_objects(absorbing_objects or {})
+        #: the particles on the GPU (`_on_device`), and whether they are ahead of the host's
+        self._device: DeviceParticles | None = None
+        self._device_ahead = False
         self._adopt()
         #: Removed particles with their state just after crossing a wall.
         self.absorbed = AbsorbedParticles()
@@ -493,9 +650,28 @@ class ElectrostaticSimulation:
                 "absorbing objects"
             )
 
+    def _parse_precision(self, precision: str | None) -> str:
+        """The precision of the FMM: by default float32 on the GPU, else float64."""
+        gpu = xp.get_backend() == "cupy" and not collectives.is_parallel(self.comm)
+        fits = self.order <= MAX_DEVICE_ORDER[self.kernel]
+        if precision is None:
+            return "float32" if gpu and fits else "float64"
+        if precision not in _PRECISIONS:
+            raise ValueError(f"precision must be one of {_PRECISIONS}")
+        if precision == "float32":
+            if not gpu:
+                raise ValueError(
+                    "precision='float32' needs the CuPy backend and one process"
+                )
+            if not fits:
+                raise ValueError(
+                    f"precision='float32' takes orders up to {MAX_DEVICE_ORDER[self.kernel]}"
+                )
+        return precision
+
     @property
     def num_particles(self) -> int:
-        return self.positions.shape[1]
+        return self._positions.shape[1]
 
     @property
     def absorbing_walls(self) -> dict[str, float]:
@@ -523,40 +699,42 @@ class ElectrostaticSimulation:
             [self.bodies[i] for i in removed],
             time=self.current_time + self.dt,
             walls=list(name[removed]),
-            positions=self.positions[:, removed],
-            velocities=self.velocities[:, removed],
-            masses=self.masses[removed],
-            charges=self.charges[removed],
+            positions=self._positions[:, removed],
+            velocities=self._velocities[:, removed],
+            masses=self._masses[removed],
+            charges=self._charges[removed],
         )
         for i in removed:
             # Detach, so the body keeps its state at absorption.
             body = self.bodies[i]
             body._bind(
-                self.positions[:, i : i + 1].copy(),
-                self.velocities[:, i : i + 1].copy(),
-                self.forces[:, i : i + 1].copy(),
-                self.masses[i : i + 1].copy(),
-                self.charges[i : i + 1].copy(),
-                self.fixed[i : i + 1].copy(),
+                self._positions[:, i : i + 1].copy(),
+                self._velocities[:, i : i + 1].copy(),
+                self._forces[:, i : i + 1].copy(),
+                self._masses[i : i + 1].copy(),
+                self._charges[i : i + 1].copy(),
+                self._fixed[i : i + 1].copy(),
                 0,
             )
+        self._host_touched = True
         keep = ~outside
         self.bodies = [b for b, k in zip(self.bodies, keep) if k]
-        self.positions = np.ascontiguousarray(self.positions[:, keep])
-        self.velocities = np.ascontiguousarray(self.velocities[:, keep])
-        self.forces = np.ascontiguousarray(self.forces[:, keep])
-        self.masses = self.masses[keep]
-        self.charges = self.charges[keep]
-        self.fixed = self.fixed[keep]
+        self._positions = np.ascontiguousarray(self._positions[:, keep])
+        self._velocities = np.ascontiguousarray(self._velocities[:, keep])
+        self._forces = np.ascontiguousarray(self._forces[:, keep])
+        self._masses = self._masses[keep]
+        self._charges = self._charges[keep]
+        self._fixed = self._fixed[keep]
         for i, body in enumerate(self.bodies):
             body._bind(
-                self.positions,
-                self.velocities,
-                self.forces,
-                self.masses,
-                self.charges,
-                self.fixed,
+                self._positions,
+                self._velocities,
+                self._forces,
+                self._masses,
+                self._charges,
+                self._fixed,
                 i,
+                self,
             )
         self._electric = np.ascontiguousarray(self._electric[:, keep])
         self._potential = self._potential[keep]
@@ -566,16 +744,21 @@ class ElectrostaticSimulation:
 
     def _resolve_method(self, charges: np.ndarray | None = None) -> str:
         """The field method; ``charges`` are all ranks' (default: this rank's)."""
+        return self._choose_method(
+            int(np.count_nonzero(self._charges if charges is None else charges))
+        )
+
+    def _choose_method(self, charged: int) -> str:
+        """The field method for a number of charged particles."""
         if self.method != "auto":
             return self.method
-        charged = int(np.count_nonzero(self.charges if charges is None else charges))
         if self.theta == 0 or charged <= self.direct_threshold:
             return "direct"
-        # the Coulomb FMM runs on the CPU of one process; on the GPU, and on MPI ranks
-        # (which share the walk's targets), the tree walk does
-        coulomb_fmm = xp.get_backend() != "cupy" and not collectives.is_parallel(
-            self.comm
-        )
+        # the Coulomb FMM runs in one process, on the GPU in float32 only; otherwise the
+        # tree walk does (MPI ranks share its targets)
+        coulomb_fmm = (
+            xp.get_backend() != "cupy" or self.precision == "float32"
+        ) and not collectives.is_parallel(self.comm)
         if self.theta < 1 and (self.kernel == "log" or coulomb_fmm):
             return "fmm"
         return "tree"
@@ -602,9 +785,9 @@ class ElectrostaticSimulation:
             pos, charge, fixed, params = state
             current = (
                 params == self._parameters()
-                and np.array_equal(pos, self.positions)
-                and np.array_equal(charge, self.charges)
-                and np.array_equal(fixed, self.fixed)
+                and np.array_equal(pos, self._positions)
+                and np.array_equal(charge, self._charges)
+                and np.array_equal(fixed, self._fixed)
             )
         if collectives.is_parallel(self.comm):
             return collectives.allsum(self.comm, int(not current)) == 0
@@ -617,20 +800,24 @@ class ElectrostaticSimulation:
         every rank builds the same tree (`maybempi.collectives`).
         """
         if not collectives.is_parallel(self.comm):
-            return self.positions, self.charges, 0
-        positions, offset = collectives.gather_columns(self.comm, self.positions)
-        charges, _ = collectives.gather_columns(self.comm, self.charges)
+            return self._positions, self._charges, 0
+        positions, offset = collectives.gather_columns(self.comm, self._positions)
+        charges, _ = collectives.gather_columns(self.comm, self._charges)
         return positions, charges, offset
 
     def _expand_bounds(self, points: np.ndarray | None = None) -> None:
-        points = self.positions if points is None else points
+        points = self._positions if points is None else points
         if not points.shape[1]:
             return
-        if not np.all(np.isfinite(points)):
+        self._cover(points.min(axis=1), points.max(axis=1))
+
+    def _cover(self, low: np.ndarray, high: np.ndarray) -> None:
+        """Enlarge the bounds to hold ``low`` to ``high``, the particles' extent."""
+        if not np.all(np.isfinite((low, high))):
             raise ValueError("Particle positions must be finite; reduce dt")
         b = self.bounds
-        lo = np.minimum(points.min(axis=1), [b.xmid - b.half, b.ymid - b.half])
-        hi = np.maximum(points.max(axis=1), [b.xmid + b.half, b.ymid + b.half])
+        lo = np.minimum(low, [b.xmid - b.half, b.ymid - b.half])
+        hi = np.maximum(high, [b.xmid + b.half, b.ymid + b.half])
         if np.any(lo < (b.xmid - b.half, b.ymid - b.half)) or np.any(
             hi > (b.xmid + b.half, b.ymid + b.half)
         ):
@@ -662,15 +849,23 @@ class ElectrostaticSimulation:
         """
         if len(self.bodies) != self.num_particles:
             self._adopt()
+        self._pull()
         sources = self._all_sources()
         self._expand_bounds(sources[0])
         return self._make_tree(sources)
 
     def _line_offset(self, targets: np.ndarray) -> np.ndarray:
         """Raw-potential shift for the line-charge reference radius r_0."""
-        everyone = self._sources[1] if self._sources is not None else self.charges
-        others = np.sum(everyone) - self.charges[targets]
+        everyone = self._sources[1] if self._sources is not None else self._charges
+        others = np.sum(everyone) - self._charges[targets]
         return 2 * np.log(self.reference_radius) * others
+
+    def _device_line_offset(self, device: DeviceParticles):
+        """`_line_offset` of every particle, on the GPU; 0 for point charges."""
+        if self.kernel != "log" or self.reference_radius == 1.0:
+            return 0.0
+        others = device.charges.sum() - device.charges
+        return 2 * float(np.log(self.reference_radius)) * others
 
     def _evaluate_targets(self, targets: np.ndarray) -> None:
         """Fill the cached force and potential (if `_potential_done`) at ``targets``."""
@@ -680,7 +875,7 @@ class ElectrostaticSimulation:
         positions, charges, offset = self._sources
         if self._tree is not None:
             phi, field = self._tree.evaluate(
-                self.positions[:, targets],
+                self._positions[:, targets],
                 exclude=offset + targets,
                 theta=self.theta,
                 softening=self.softening,
@@ -688,7 +883,7 @@ class ElectrostaticSimulation:
             )
         else:
             phi, field = direct_field(
-                self.positions[:, targets],
+                self._positions[:, targets],
                 positions,
                 charges,
                 softening=self.softening,
@@ -699,12 +894,12 @@ class ElectrostaticSimulation:
         if self.kernel == "log":
             phi = phi + self._line_offset(targets)
         self._potential[targets] = self.k_e * phi
-        self._electric[:, targets] = self.k_e * self.charges[None, targets] * field
+        self._electric[:, targets] = self.k_e * self._charges[None, targets] * field
 
     @sp.profile("tree_d_3d.simulation.compute_fields", tags=_PROFILE_TAGS)
     def compute_fields(
         self, include_fixed: bool = True, potential: bool = True
-    ) -> FlatQuadtree | None:
+    ) -> FlatQuadtree | DeviceFMM | None:
         """Electric force and potential on every particle, reusing a cache.
 
         Fixed particles never move, so stepping skips them as targets
@@ -718,6 +913,16 @@ class ElectrostaticSimulation:
         """
         if len(self.bodies) != self.num_particles:
             self._adopt()
+        if self._on_device():
+            device = self._device_fields(potential)
+            self._pull()
+            self._electric = device.electric(self.k_e)
+            if device.phi is not None:
+                self._potential = self.k_e * _host(
+                    device.phi + self._device_line_offset(device)
+                )
+            return self._tree
+        self._leave_device()
         # the potential costs a logarithm per near pair of the log kernel's tree sums
         want_potential = potential or self.kernel != "log"
         if (
@@ -728,7 +933,7 @@ class ElectrostaticSimulation:
             self._field_state = None
         if self._fields_current():
             if include_fixed and not self._fixed_fields_done:
-                self._evaluate_targets(np.flatnonzero(self.charges * self.fixed))
+                self._evaluate_targets(np.flatnonzero(self._charges * self._fixed))
                 self._fixed_fields_done = True
             return self._tree
         self._sources = self._all_sources()
@@ -741,7 +946,7 @@ class ElectrostaticSimulation:
         self._potential_done = want_potential or method == "direct"
         if method in ("tree", "fmm"):
             self._tree = self._make_tree(self._sources)
-        charged = self.charges != 0
+        charged = self._charges != 0
         if method == "fmm":
             # The FMM yields every particle's field at once, fixed ones too; with
             # several ranks they share its work and each keeps its own particles.
@@ -759,24 +964,24 @@ class ElectrostaticSimulation:
                     if self.kernel == "log":
                         phi = phi + self._line_offset(everyone)
                     self._potential[:] = self.k_e * phi
-                self._electric[:] = self.k_e * self.charges[None, :] * field
+                self._electric[:] = self.k_e * self._charges[None, :] * field
             self._fixed_fields_done = True
             self._field_state = (
-                self.positions.copy(),
-                self.charges.copy(),
-                self.fixed.copy(),
+                self._positions.copy(),
+                self._charges.copy(),
+                self._fixed.copy(),
                 self._parameters(),
             )
             return self._tree
-        mobile = charged & (include_fixed | ~self.fixed)
+        mobile = charged & (include_fixed | ~self._fixed)
         self._evaluate_targets(np.flatnonzero(mobile))
         self._fixed_fields_done = bool(
-            include_fixed or not np.any(charged & self.fixed)
+            include_fixed or not np.any(charged & self._fixed)
         )
         self._field_state = (
-            self.positions.copy(),
-            self.charges.copy(),
-            self.fixed.copy(),
+            self._positions.copy(),
+            self._charges.copy(),
+            self._fixed.copy(),
             self._parameters(),
         )
         return self._tree
@@ -797,45 +1002,58 @@ class ElectrostaticSimulation:
         problem=_orbit_problem,
     )
     @sp.profile("tree_d_3d.simulation.step", tags=_PROFILE_TAGS)
-    def step(self, dt: float | None = None) -> FlatQuadtree | None:
+    def step(self, dt: float | None = None) -> FlatQuadtree | DeviceFMM | None:
         """Electric half-kick, exact cyclotron drift, electric half-kick.
 
         Returns the tree used for the end-of-step forces, or None when the
-        fields were summed directly. Forces on fixed particles are not
+        fields were summed directly (`build_tree` gives a `FlatQuadtree` of the
+        particles in every case). Forces on fixed particles are not
         evaluated here and read as zero; call `compute_fields` for them.
         """
         self.dt = _finite("dt", self.dt if dt is None else dt, positive=True)
+        if len(self.bodies) != self.num_particles:
+            self._adopt()
+        if self._on_device():
+            tree = self._device_step()
+            self.current_time += self.dt
+            self.iteration += 1
+            return tree
         self.compute_fields(include_fixed=False, potential=False)
-        mobile = ~self.fixed
-        inv_mass = 1 / self.masses[mobile]
-        vel = self.velocities
+        mobile = ~self._fixed
+        inv_mass = 1 / self._masses[mobile]
+        vel = self._velocities
         vel[:, mobile] += 0.5 * self.dt * self._electric[:, mobile] * inv_mass
-        angle = self.charges[mobile] / self.masses[mobile] * self.B_z * self.dt
+        angle = self._charges[mobile] / self._masses[mobile] * self.B_z * self.dt
         c, s = np.cos(angle), np.sin(angle)
         # Stable integral of the rotation, including the B=0 limit.
         a = np.sinc(angle / np.pi)
         b = 0.5 * angle * np.sinc(angle / (2 * np.pi)) ** 2
         vx, vy = vel[0, mobile], vel[1, mobile]
-        start = self.positions.copy() if self._objects else None
-        self.positions[:, mobile] += self.dt * np.stack(
+        start = self._positions.copy() if self._objects else None
+        self._positions[:, mobile] += self.dt * np.stack(
             (a * vx + b * vy, a * vy - b * vx)
         )
         vel[:, mobile] = np.stack((c * vx + s * vy, c * vy - s * vx))
         self._absorb(start)
         tree = self.compute_fields(include_fixed=False, potential=False)
-        vel = self.velocities
-        mobile = ~self.fixed
-        inv_mass = 1 / self.masses[mobile]
-        vel[:, mobile] += 0.5 * self.dt * self._electric[:, mobile] * inv_mass
-        self.forces[:] = self._electric + self.charges * self.B_z * np.stack(
-            (vel[1], -vel[0])
-        )
+        self._final_kick()
         self.current_time += self.dt
         self.iteration += 1
         return tree
 
+    def _final_kick(self) -> None:
+        """The second electric half-kick, and the total forces, on the host."""
+        vel = self._velocities
+        mobile = ~self._fixed
+        inv_mass = 1 / self._masses[mobile]
+        vel[:, mobile] += 0.5 * self.dt * self._electric[:, mobile] * inv_mass
+        self._forces[:] = self._electric + self._charges * self.B_z * np.stack(
+            (vel[1], -vel[0])
+        )
+
     def get_kinetic_energy(self) -> float:
-        local = float(0.5 * np.sum(self.masses * np.sum(self.velocities**2, axis=0)))
+        self._pull()
+        local = float(0.5 * np.sum(self._masses * np.sum(self._velocities**2, axis=0)))
         return float(collectives.allsum(self.comm, local))
 
     @method(
@@ -863,16 +1081,17 @@ class ElectrostaticSimulation:
         """
         if self.k_e == 0:
             return 0.0
+        self._pull()
         if collectives.is_parallel(self.comm):
             # collective: every rank takes part, with or without particles of its own
             if not exact:
                 self.compute_fields()
-                local = float(0.5 * self.charges @ self._potential)
+                local = float(0.5 * self._charges @ self._potential)
             else:
                 positions, charges, offset = self._all_sources()
                 mine = offset + np.arange(self.num_particles)
                 phi, _ = direct_field(
-                    self.positions,
+                    self._positions,
                     positions,
                     charges,
                     softening=self.softening,
@@ -882,32 +1101,32 @@ class ElectrostaticSimulation:
                 phi = _host(phi)
                 if self.kernel == "log":
                     phi = phi + 2 * np.log(self.reference_radius) * (
-                        np.sum(charges) - self.charges
+                        np.sum(charges) - self._charges
                     )
-                local = float(0.5 * self.k_e * self.charges @ phi)
+                local = float(0.5 * self.k_e * self._charges @ phi)
             return float(collectives.allsum(self.comm, local))
         if not len(self.bodies):
             return 0.0
         if not exact:
             self.compute_fields()
-            return float(0.5 * self.charges @ self._potential)
+            return float(0.5 * self._charges @ self._potential)
         if self.kernel == "log":
             everyone = np.arange(self.num_particles)
             phi, _ = direct_field(
-                self.positions,
-                self.positions,
-                self.charges,
+                self._positions,
+                self._positions,
+                self._charges,
                 softening=self.softening,
                 exclude=everyone,
                 kernel="log",
             )
             phi = _host(phi) + self._line_offset(everyone)
-            return float(0.5 * self.k_e * self.charges @ phi)
+            return float(0.5 * self.k_e * self._charges @ phi)
         status = xp.zeros(1, dtype=np.int64)
         energy = xp.zeros(1)
         _kernels().pair_energy(
-            _device(self.positions),
-            _device(self.charges),
+            _device(self._positions),
+            _device(self._charges),
             self.softening,
             status,
             energy,
@@ -919,22 +1138,25 @@ class ElectrostaticSimulation:
         return self.get_kinetic_energy() + self.get_potential_energy(exact)
 
     def get_total_charge(self) -> float:
-        return float(collectives.allsum(self.comm, float(np.sum(self.charges))))
+        return float(collectives.allsum(self.comm, float(np.sum(self._charges))))
 
     def get_center_of_mass(self) -> np.ndarray:
-        local = np.append(self.positions @ self.masses, np.sum(self.masses))
+        self._pull()
+        local = np.append(self._positions @ self._masses, np.sum(self._masses))
         weighted = collectives.allsum(self.comm, local)
         if not weighted[2]:
             return np.zeros(2)
         return weighted[:2] / weighted[2]
 
     def get_momentum(self) -> np.ndarray:
-        local = self.velocities @ self.masses if len(self.masses) else np.zeros(2)
+        self._pull()
+        local = self._velocities @ self._masses if len(self._masses) else np.zeros(2)
         return collectives.allsum(self.comm, np.asarray(local, dtype=float))
 
     def get_angular_momentum(self) -> float:
         """Mechanical angular momentum about the origin (z component)."""
-        x, y = self.positions
-        vx, vy = self.velocities
-        local = float(np.sum(self.masses * (x * vy - y * vx)))
+        self._pull()
+        x, y = self._positions
+        vx, vy = self._velocities
+        local = float(np.sum(self._masses * (x * vy - y * vx)))
         return float(collectives.allsum(self.comm, local))

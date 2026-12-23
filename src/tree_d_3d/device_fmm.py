@@ -89,7 +89,9 @@ class DeviceFMM:
         self._binomial = xp.asarray(
             _binomial_table(self.order + 1), dtype=np.float32, order="C"
         )
-        table = _m2l_coefficients(self.order, self.symmetric).T if self._log else [[0.0]]
+        table = (
+            _m2l_coefficients(self.order, self.symmetric).T if self._log else [[0.0]]
+        )
         self._m2l_table = xp.asarray(np.ascontiguousarray(table), dtype=np.float32)
         # list sizes per cell, raised when a list overflows
         self._per_cell = np.array([20.0, 16.0, 12.0])
