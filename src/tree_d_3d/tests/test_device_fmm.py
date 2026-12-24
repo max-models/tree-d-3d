@@ -457,18 +457,32 @@ def test_absorption(pair):
         close(device, reference)
 
 
+class HostSimulation(ElectrostaticSimulation):
+    """The simulation on the NumPy backend, also where the test runs on the CuPy one."""
+
+    def __init__(self, *args, **options):
+        with xp.use_backend("numpy"):
+            super().__init__(*args, method="direct", **options)
+
+    def step(self, dt=None):
+        with xp.use_backend("numpy"):
+            assert super().step(dt) is None
+
+    def get_potential_energy(self, exact=False):
+        with xp.use_backend("numpy"):
+            return super().get_potential_energy(exact)
+
+
 @pytest.fixture
 def absorbing(gpu):
-    """Make the same absorbing run on the GPU and with the direct sum on the host."""
+    """Make the same absorbing run on the GPU and, by the direct sum, on the NumPy backend."""
 
     def make(states, **options):
         options = {"k_e": 1e-3, "softening": 0.02, "dt": 0.05, "theta": 0.3} | options
         options |= {"order": 12, "direct_threshold": 20, "leaf_capacity": 8}
         return [
-            ElectrostaticSimulation(
-                [ChargedBody(*s) for s in states], Quad(0, 0, 1.0), **options, **extra
-            )
-            for extra in ({}, {"precision": "float64", "method": "direct"})
+            run([ChargedBody(*s) for s in states], Quad(0, 0, 1.0), **options)
+            for run in (ElectrostaticSimulation, HostSimulation)
         ]
 
     return make
@@ -604,6 +618,50 @@ def test_bodies_added_after_absorption(absorbing):
         sim.step()
     assert device.num_particles == reference.num_particles
     close(device, reference)
+
+
+@pytest.mark.parametrize(
+    "change", [lambda b: b.pop(0), list.clear, list.reverse, lambda b: b.append(b[0])]
+)
+def test_a_list_of_bodies_from_before_an_absorption(absorbing, change):
+    """Absorption leaves the list that the caller holds alone, and changes to it have no effect."""
+    device, reference = absorbing(moving(), absorbing_walls={"x_min": -0.95})
+    for sim in (device, reference):
+        kept = sim.bodies
+        ids = [id(b) for b in kept]
+        for _ in range(3):
+            sim.step()
+        assert len(sim.absorbed) and [id(b) for b in kept] == ids
+        change(kept)
+        for _ in range(3):
+            sim.step()
+        gone = {id(b) for b in sim.absorbed.bodies}
+        assert [id(b) for b in sim.bodies] == [i for i in ids if i not in gone]
+        for i, body in enumerate(sim.bodies):
+            np.testing.assert_array_equal(body.pos, sim.positions[:, i])
+    close(device, reference)
+
+
+def test_exact_energy_after_moving_to_the_gpu(absorbing):
+    """The sources of the host's last field evaluation do not outlive an absorption."""
+    options = {"kernel": "log", "softening": 1e-3, "reference_radius": 0.3}
+    states = [(*s[:5], 1.0) for s in moving()]
+    walls = {"x_min": -0.95}
+    device, reference = absorbing(states, absorbing_walls=walls, **options)
+    with xp.use_backend("numpy"):
+        device.precision, device.method = "float64", "direct"
+        device.step()
+    device.precision, device.method = "float32", "auto"
+    reference.step()
+    for _ in range(3):
+        device.step()
+        reference.step()
+    assert device._device is not None and len(device.absorbed) > 3
+    np.testing.assert_allclose(
+        device.get_potential_energy(exact=True),
+        reference.get_potential_energy(exact=True),
+        rtol=1e-6,
+    )
 
 
 def test_every_particle_is_absorbed(absorbing):

@@ -324,9 +324,9 @@ class ElectrostaticSimulation:
 
     def _keep_rows(self, rows: np.ndarray) -> None:
         """Drop the other particles from the host arrays; `_bind_bodies` does the bodies."""
-        for name in ("_positions", "_velocities", "_forces", "_electric"):
+        for name in ("_positions", "_velocities", "_forces"):
             setattr(self, name, np.take(getattr(self, name), rows, axis=1))
-        for name in ("_masses", "_charges", "_fixed", "_potential"):
+        for name in ("_masses", "_charges", "_fixed"):
             setattr(self, name, getattr(self, name)[rows])
         self._members = rows if self._members is None else self._members[rows]
         self._sources = None
@@ -542,6 +542,8 @@ class ElectrostaticSimulation:
         self._bodies = list(bodies)
         #: rows of `_bodies` that are left, if bodies were absorbed since `_bind_bodies`
         self._members: np.ndarray | None = None
+        #: whether a caller holds `_bodies`, and so may change it
+        self._bodies_shared = False
         #: the MPI communicator over which the particles are shared out (``None``: one process)
         self.comm = comm
         if len({id(b) for b in self._bodies}) != len(self._bodies):
@@ -613,6 +615,7 @@ class ElectrostaticSimulation:
         """
         self._pull()
         self._bind_bodies()
+        self._bodies_shared = True
         return self._bodies
 
     def _expose(self) -> None:
@@ -629,6 +632,7 @@ class ElectrostaticSimulation:
     def bodies(self, bodies: Sequence[ChargedBody]) -> None:
         self._settle()
         self._bodies = list(bodies)
+        self._bodies_shared = False
         self._bound = -1
 
     def _leave_device(self) -> None:
@@ -725,6 +729,10 @@ class ElectrostaticSimulation:
     def _record_absorbed(self, rows, absorber, positions, velocities, forces) -> None:
         """Record the particles in ``rows`` of the host arrays, which still hold them."""
         names = [wall[0] for wall in self._walls] + list(self._objects)
+        if self._bodies_shared:
+            # rows index into `_bodies` from here on: keep them safe from the caller
+            self._bodies = list(self._bodies)
+            self._bodies_shared = False
         members = rows if self._members is None else self._members[rows]
         bodies = [self._bodies[i] for i in members]
         masses, charges, fixed = (
