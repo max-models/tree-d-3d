@@ -27,6 +27,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   8.8 ms for line charges (before: 2790 ms). `benchmarks/device_step.py` times it.
   Absorption at walls and objects runs on the GPU as well; the bodies are updated when they are
   read. An absorbed body keeps the force at the start of its last step, on both backends.
+- The GPU build of `FlatQuadtree` computes the moments in one upward pass, as the CPU build
+  does: 12 ms instead of 260 ms for 1M point charges and 15 ms instead of 1810 ms for line
+  charges (RTX PRO 4000 laptop GPU).
 - tree-d-3d runs in the browser with Pyodide, and a live demo page in the docs builds a
   quadtree there: sliders for the particles, leaf capacity, opening angle and a target redraw
   the cells, the target's Barnes-Hut walk and the field errors against the direct sum. It uses

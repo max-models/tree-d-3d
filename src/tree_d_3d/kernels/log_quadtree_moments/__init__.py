@@ -1,9 +1,7 @@
-"""The log_quadtree_moments kernel of the Barnes-Hut and FMM solvers: Pyccel, NumPy and CUDA versions
-with the same arguments.
+"""The log_quadtree_moments kernel of the tree: Pyccel, NumPy and Metal versions.
 
-``kernel(...)`` runs the CUDA version when the arrays are CuPy arrays, and otherwise the
-Pyccel version, or the NumPy version if Pyccel is unavailable (see
-``cunumpy.kernels.set_host_kernel_implementation`` to choose).
+Every cell sums its own particles, so MPI ranks can share the cells. In one process and on
+the GPU, ``log_moments_upward`` does the work.
 """
 
 from tree_d_3d.kernels import KERNEL_PACKAGE
