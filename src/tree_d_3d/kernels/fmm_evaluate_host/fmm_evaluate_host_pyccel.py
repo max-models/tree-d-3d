@@ -32,12 +32,14 @@ def fmm_evaluate_host(
     """Far field from leaf local expansions plus exact mutual near field, in tree order.
 
     ``spos`` and ``scharge`` are the particles in tree order (``pos[:, perm]``), and
-    ``phi`` and ``field`` are filled in that order (zero on entry): the arguments and
+    ``phi`` and ``field`` are filled in that order: the arguments and
     conventions of ``fmm_evaluate`` otherwise. ``status[0]`` becomes 1 + the tree slot
     of a particle that met an unsoftened coincident charge.
     """
     order = local_re.shape[1] - 1
     eps2 = softening * softening
+    phi[:] = 0.0
+    field[:, :] = 0.0
     # fmt: off
     #$ omp parallel for private(k, u_re, u_im, w_re, w_im, d_re, d_im, l, nd_re, nw_re) schedule(dynamic, 16)
     # fmt: on

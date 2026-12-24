@@ -14,6 +14,17 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the octree build and moments, the 3D walk and direct sum, pair energy, and the Cartesian
   FMM. `ElectrostaticSimulation` integrates 2D (`Quad`) or 3D (`Cube`) particles, with
   `ChargedBody` accepting a `z` coordinate and `z` absorbing walls.
+- C versions of the CPU kernels of the FMM (`<kernel>_c.c`, vectorised and threaded; the Pyccel
+  versions are their references in the tests), and the kernels `kick_drift`, `kick_forces`,
+  `to_tree_order`, `from_tree_order` and `cart_m2l_table_host`. The near field takes every
+  pair once, the Coulomb translations are tabulated by cell-pair class, matrices of mirrored
+  and turned offsets are shared, and the tree is built up to three levels at a time.
+- `FMM_THETA_ORDER`: with neither `theta` nor `order` given, `ElectrostaticSimulation` runs the
+  FMM on the CPU at theta 0.71 with order 28 (line charges) or 8 (point charges) and leaves of
+  96, at least as accurate as theta 0.5 with order 18 or 4 and leaves of 32 before.
+  Together, a step of 200k uniform particles on 4 threads of a 2.1 GHz Xeon takes 24-32 ms
+  instead of 310-320 ms (line charges) and 28-31 ms instead of 320-340 ms (point charges): 10-13x;
+  on one thread 6x, and 7-9x for 20k particles.
 - FMM translations for line charges that are optimal on the square cells of the tree instead of on
   disks, now the default on the CPU (`square=False` in `FlatQuadtree` and `ElectrostaticSimulation`
   gives the usual ones). The same moments and order with a median 1.6x (order 8), 2.5x (order 12)

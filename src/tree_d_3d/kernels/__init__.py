@@ -74,6 +74,7 @@ HOST_KERNEL_NAMES = (
     "quadtree_build",
     "cart_moments_upward",
     "cart_m2l_host",
+    "cart_m2l_table_host",
     "cart_downward",
     "cart_evaluate_host",
     "dual_traverse",
@@ -87,6 +88,10 @@ HOST_KERNEL_NAMES = (
     "cart3_targets_host",
     "octree_traverse",
     "dual_traverse3",
+    "from_tree_order",
+    "to_tree_order",
+    "kick_drift",
+    "kick_forces",
 )
 
 _COMPILED: bool | None = None

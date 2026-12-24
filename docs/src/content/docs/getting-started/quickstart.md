@@ -58,6 +58,10 @@ phi3_fmm, field3_fmm = tree3.fmm(theta=0.5, softening=1e-3)
 phi3_ref, field3_ref = direct_field(pos3, pos3, charge, softening=1e-3, exclude=others)
 ```
 
+With neither `theta` nor `order` given, the FMM on the CPU uses the pair that takes the least
+time at the accuracy of `theta=0.5` with order 18 (line charges) or 4 (point charges):
+`tree_d_3d.simulation.FMM_THETA_ORDER`. Pass `theta`, `order` or both to choose the accuracy.
+
 On the CuPy backend (`cunumpy.use_backend("cupy")`) the trees and direct sums take and
 return CuPy arrays and run the CUDA kernels.
 

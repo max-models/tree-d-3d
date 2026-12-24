@@ -13,6 +13,7 @@ from tree_d_3d import (
     Quad,
     direct_field,
 )
+from tree_d_3d.octree import COULOMB_ORDER
 
 
 def test_two_body_energy_and_momentum():
@@ -118,3 +119,41 @@ def test_3d_validation_and_pair_energy():
     expected = 0.5 * 2.0 * float(sim.charges @ phi)
     assert sim.get_potential_energy(exact=True) == pytest.approx(expected)
     assert sim.get_potential_energy() == pytest.approx(expected)
+
+
+def test_z_moves_as_x_and_y():
+    rng = np.random.default_rng(7)
+    n = 30
+    position, velocity = rng.uniform(-0.5, 0.5, (2, 3, n))
+    velocity[:, 0] = 0.0  # a fixed source
+    charge, mass = rng.uniform(0.5, 2.0, (2, n))
+
+    def run(axes):
+        bodies = [
+            ChargedBody.from_position(
+                position[axes, i],
+                velocity[axes, i],
+                charge=charge[i],
+                mass=mass[i],
+                fixed=i == 0,
+            )
+            for i in range(n)
+        ]
+        sim = ElectrostaticSimulation(
+            bodies, Cube(0, 0, 0, 1.0), k_e=0.1, softening=0.1, dt=0.02
+        )
+        for _ in range(10):
+            sim.step()
+        return sim.positions, sim.velocities, sim.forces
+
+    for plain, turned in zip(run([0, 1, 2]), run([1, 2, 0]), strict=True):
+        np.testing.assert_allclose(turned, plain[[1, 2, 0]], rtol=1e-10, atol=1e-13)
+    assert np.all(run([0, 1, 2])[0][:, 0] == position[:, 0])
+
+
+def test_3d_fmm_defaults():
+    rng = np.random.default_rng(8)
+    bodies = [ChargedBody.from_position(p) for p in rng.uniform(-0.5, 0.5, (50, 3))]
+    sim = ElectrostaticSimulation(bodies, Cube(0, 0, 0, 1.0), method="fmm")
+    assert (sim.theta, sim.order) == (0.5, COULOMB_ORDER)
+    assert sim.build_tree().leaf_capacity == 32

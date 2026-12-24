@@ -37,6 +37,8 @@ def fmm_evaluate_host(
     order = local_re.shape[1] - 1
     eps2 = softening * softening
     n = len(phi)
+    phi[:] = 0.0
+    field[:] = 0.0
     nf = field.shape[1]  # Pyccel's layout may keep a spare column
     leaf, k = leaf_particles(node_count, node_start, node_end, node_child)
     u = (spos[0, k] - node_center[leaf, 0]) + 1j * (spos[1, k] - node_center[leaf, 1])

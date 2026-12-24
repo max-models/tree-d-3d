@@ -118,6 +118,31 @@ def translation_matrices(classes: np.ndarray, order: int, degree: int) -> np.nda
     return out
 
 
+def images(classes: np.ndarray):
+    """The distinct ``classes`` up to the symmetries of the square, and how to get the others.
+
+    Returns ``(kinds, image)``: the classes whose offsets have ``x >= y >= 0``, and for every
+    class the row of ``kinds``, the quarter turns ``m`` and whether it is mirrored: its offset
+    is ``i^m d``, or ``i^m conj(d)``, for the offset ``d`` of that row. With
+    ``w = i^m``, its matrix takes ``a`` to ``w^-l b_l``, where ``b`` is what the matrix of ``d``
+    makes of ``w^-k a_k`` (both conjugated if mirrored).
+    """
+    offset = np.abs(classes[:, 1:])
+    kinds, row = np.unique(
+        np.column_stack((classes[:, 0], offset.max(axis=1), offset.min(axis=1))),
+        axis=0,
+        return_inverse=True,
+    )
+    image = np.empty((len(classes), 3), dtype=np.int64)
+    image[:, 0] = row.reshape(-1)
+    first = kinds[image[:, 0], 1] + 1j * kinds[image[:, 0], 2]
+    there = classes[:, 1] + 1j * classes[:, 2]
+    for flip, start in ((1, first.conj()), (0, first)):
+        for turn, w in enumerate((1, 1j, -1, -1j)):
+            image[w * start == there, 1:] = turn, flip
+    return kinds, image
+
+
 def tables(classes: np.ndarray, order: int, theta: float):
     """The real and imaginary parts of the M2L matrices of ``classes``, in their order.
 
