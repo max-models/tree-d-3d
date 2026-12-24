@@ -131,7 +131,9 @@ def test_fmm(system, potential):
     pos, charge = system
 
     def fmm():
-        tree = FlatQuadtree(pos, charge, ROOT, kernel="log", order=12, leaf_capacity=4)
+        # the translations of the GPU, on both backends
+        options = {"kernel": "log", "order": 12, "leaf_capacity": 4, "square": False}
+        tree = FlatQuadtree(pos, charge, ROOT, **options)
         phi, field = tree.fmm(theta=0.5, softening=0.005, potential=potential)
         return phi, field, np.asarray(tree.fmm_pairs)
 
