@@ -457,6 +457,168 @@ def test_absorption(pair):
         close(device, reference)
 
 
+@pytest.fixture
+def absorbing(gpu):
+    """Make the same absorbing run on the GPU and with the direct sum on the host."""
+
+    def make(states, **options):
+        options = {"k_e": 1e-3, "softening": 0.02, "dt": 0.05, "theta": 0.3} | options
+        options |= {"order": 12, "direct_threshold": 20, "leaf_capacity": 8}
+        return [
+            ElectrostaticSimulation(
+                [ChargedBody(*s) for s in states], Quad(0, 0, 1.0), **options, **extra
+            )
+            for extra in ({}, {"precision": "float64", "method": "direct"})
+        ]
+
+    return make
+
+
+def moving(n=300, speed=1.0, clear=0.0):
+    """States of particles in the unit box, outside a square of half width ``clear``."""
+    rng = np.random.default_rng(11)
+    pos = rng.uniform(-0.9, 0.9, (2, n))
+    pos = pos[:, np.abs(pos).max(axis=0) > clear]
+    vel = speed * rng.normal(0, 1, pos.shape)
+    charge = rng.choice([-1.0, 1.0], pos.shape[1])
+    return np.vstack((pos, vel, np.full(pos.shape[1], 2.0), charge)).T.tolist()
+
+
+def same_absorbed(device, reference):
+    assert list(device.absorbed.wall) == list(reference.absorbed.wall)
+    np.testing.assert_array_equal(device.absorbed.time, reference.absorbed.time)
+    np.testing.assert_array_equal(device.absorbed.charge, reference.absorbed.charge)
+    np.testing.assert_array_equal(device.absorbed.mass, reference.absorbed.mass)
+    for name in ("position", "velocity"):
+        a, e = getattr(device.absorbed, name), getattr(reference.absorbed, name)
+        np.testing.assert_allclose(a, e, rtol=0, atol=1e-6)
+
+
+@pytest.mark.parametrize("case", ["walls", "circle", "plates", "all"])
+def test_the_same_particles_are_absorbed(absorbing, case):
+    from simgeometry import Aperture2D, Circle
+
+    # plates 0.01 thick, which most steps would jump over
+    slit = Aperture2D.slit(0.3, 0.2, 0.01, 2.0)
+    options = {
+        "walls": {"absorbing_walls": {"x_min": -0.95, "y_max": 0.95}},
+        "circle": {"absorbing_objects": {"rod": Circle((0.0, 0.0), 0.1)}},
+        "plates": {"absorbing_objects": {"slit": slit}},
+        "all": {
+            "absorbing_walls": {"x_max": 0.95, "x_min": -0.95},
+            "absorbing_objects": {
+                "rod": Circle((0.3, 0.4), 0.15),
+                "slit": slit,
+                "chamber": Circle((0.0, 0.0), 1.35, inverted=True),
+            },
+        },
+    }[case]
+    states = [
+        s
+        for s in moving(speed=1.5, clear=0.1)
+        if abs(s[0] - 0.3) > 0.02 and np.hypot(s[0] - 0.3, s[1] - 0.4) > 0.16
+    ]
+    device, reference = absorbing(states, B_z=3.0, **options)
+    order = [{id(b): i for i, b in enumerate(s.bodies)} for s in (device, reference)]
+    for _ in range(6):
+        device.step()
+        reference.step()
+    # nobody looked: the host arrays still hold every particle
+    assert device._device_ahead and device._positions.shape[1] == len(states)
+    assert device.num_particles == reference.num_particles < len(states) - 10
+    assert set(device.absorbed.wall) == {
+        name for value in options.values() for name in value
+    }
+    same_absorbed(device, reference)
+    gone, expected = (
+        [index[id(b)] for b in s.absorbed.bodies]
+        for index, s in zip(order, (device, reference))
+    )
+    assert gone == expected
+    for a, e in zip(device.absorbed.bodies, reference.absorbed.bodies):
+        for name in ("pos", "vel", "force"):
+            np.testing.assert_allclose(getattr(a, name), getattr(e, name), atol=1e-6)
+        assert (a.mass, a.charge, a.fixed) == (e.mass, e.charge, e.fixed)
+    # the absorbed bodies are detached, the others follow the simulation
+    last = device.absorbed.bodies[-1].pos.copy()
+    device.step()
+    reference.step()
+    np.testing.assert_array_equal(
+        device.absorbed.bodies[gone.index(gone[-1])].pos, last
+    )
+    close(device, reference)
+    left, expected = (
+        [index[id(b)] for b in s.bodies] for index, s in zip(order, (device, reference))
+    )
+    assert left == expected
+    for i, body in enumerate(device.bodies):
+        np.testing.assert_array_equal(body.pos, device.positions[:, i])
+
+
+def test_a_body_knows_its_column_after_absorption(absorbing):
+    # the body's attribute is what brings the particles back
+    device, reference = absorbing(moving(), absorbing_walls={"x_min": -0.95})
+    body, twin = device.bodies[-1], reference.bodies[-1]
+    for _ in range(5):
+        device.step()
+        reference.step()
+    assert len(device.absorbed) and body not in device.absorbed.bodies
+    np.testing.assert_allclose(body.pos, twin.pos, atol=1e-6)
+    body.vel = twin.vel = (0.25, 0.5)
+    for _ in range(3):
+        device.step()
+        reference.step()
+    np.testing.assert_allclose(body.vel, twin.vel, atol=1e-6)
+    close(device, reference)
+
+
+def test_diagnostics_after_absorption(absorbing):
+    walls = {"x_min": -0.95, "x_max": 0.95}
+    device, reference = absorbing(
+        moving(), kernel="log", softening=1e-3, absorbing_walls=walls
+    )
+    for name in (
+        "get_total_charge",
+        "get_kinetic_energy",
+        "get_potential_energy",
+        "get_momentum",
+    ):
+        absorbed = len(device.absorbed)
+        for _ in range(2):
+            device.step()
+            reference.step()
+        assert len(device.absorbed) > absorbed
+        a, e = getattr(device, name)(), getattr(reference, name)()
+        np.testing.assert_allclose(a, e, rtol=1e-5, atol=1e-6, err_msg=name)
+
+
+def test_bodies_added_after_absorption(absorbing):
+    device, reference = absorbing(moving(), absorbing_walls={"x_min": -0.95})
+    for sim in (device, reference):
+        for _ in range(3):
+            sim.step()
+        assert len(sim.absorbed)
+        sim.bodies.append(ChargedBody(0.3, 0.3, 1.0, 0.0, charge=2.0))
+        sim.step()
+        sim.bodies = sim.bodies[5:]
+        sim.step()
+    assert device.num_particles == reference.num_particles
+    close(device, reference)
+
+
+def test_every_particle_is_absorbed(absorbing):
+    states = [(x, y, 100.0, 0.0) for x, y, *_ in moving()]
+    walls = {"x_max": 0.95}
+    device, reference = absorbing(states, absorbing_walls=walls)
+    for sim in (device, reference):
+        sim.step()
+        sim.step()
+        assert sim.num_particles == 0 and sim.bodies == []
+        assert sim.absorbed.counts() == {"x_max": len(states)}
+        assert sim.get_potential_energy() == sim.get_kinetic_energy() == 0
+    same_absorbed(device, reference)
+
+
 def test_few_charges_left_go_on_with_the_direct_sum(pair):
     walls = {"x_min": -0.95, "x_max": 0.95, "y_min": -0.95, "y_max": 0.95}
     device, reference = pair(absorbing_walls=walls, direct_threshold=370)

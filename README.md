@@ -140,9 +140,7 @@ on the host and uses `FlatQuadtree`. Reading `sim.positions`, a body’s
 `pos` or another particle attribute copies the particles to the host and
 back, so do it only when you need them. After a step, read the attribute
 again before you use or change it: an array kept from before is out of
-date, and changes to it are lost. A step that absorbs a particle at a
-wall, and every step with `absorbing_objects`, also goes through the
-host and takes much longer. `python benchmarks/device_step.py` times a
+date, and changes to it are lost. `python benchmarks/device_step.py` times a
 step on the CPU and the GPU.
 
 ## Profiling

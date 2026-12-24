@@ -70,8 +70,7 @@ The field error is that of the float64 FMM at the same `theta` and `order`, down
 1e-6. `precision="float64"` keeps the particles on the host and uses `FlatQuadtree`. Reading
 `sim.positions`, a body's `pos` or another particle attribute copies the particles to the host
 and back, so do it only when you need them. After a step, read the attribute again before you
-use or change it: an array kept from before is out of date, and changes to it are lost. A step that absorbs a particle at a wall, and every step with
-`absorbing_objects`, also goes through the host and takes much longer.
+use or change it: an array kept from before is out of date, and changes to it are lost.
 `python benchmarks/device_step.py` times a step on the CPU and the GPU.
 
 Fields are returned without the Coulomb constant: multiply by `tree_d_3d.K_E` for SI units.
