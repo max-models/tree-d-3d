@@ -85,6 +85,8 @@ def _compare(name, args, tolerance):
             scale = np.abs(np.where(same, 0.0, b)).max(axis=0, keepdims=True)
         if name == "log_moments_upward" and key.startswith("moment"):
             scale = _moment_scale(names, args)
+        if key == "field":  # by particle: one component alone may cancel to nearly 0
+            scale = np.abs(b).max(axis=0, keepdims=True)
         difference = np.where(same, 0.0, a - b)
         assert np.all(np.abs(difference) <= tolerance * scale), f"{name}: {key}"
 
