@@ -242,7 +242,7 @@ order, assumptions, a symbolic check in `_*_rules` and a convergence problem in 
 - With `comm`, every rank must call the collective methods (builds, diagnostics).
 - Finite-theta walk forces are not pairwise symmetric; `symmetric=True` truncates the log
   FMM by total degree to make pair forces exactly antisymmetric.
-- `square=True` (log FMM, NumPy arrays) replaces the Taylor M2L matrix by tabulated ones
+- `square` (the default of the log FMM on NumPy arrays) replaces the Taylor M2L matrix by tabulated ones
   (`m2l_classes`, `fmm_m2l_table_host`, `_square.tables`); not with `symmetric`, not in `fmm_at`.
 - An array allocated inside an OpenMP loop of a Pyccel kernel needs its name *and*
   `<name>_ptr` in the private clauses (`kernels/tests/test_openmp_scratch.py`).

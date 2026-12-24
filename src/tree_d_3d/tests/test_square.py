@@ -35,7 +35,7 @@ def test_less_error_at_the_same_order(order, gain, theta, one_sign):
     pos, q = cloud()
     q = np.abs(q) if one_sign else q
     phi_ref, ref = direct_field(pos, pos, q, exclude=np.arange(len(q)), kernel="log")
-    _, taylor = tree(pos, q, order).fmm(theta=theta)
+    _, taylor = tree(pos, q, order, square=False).fmm(theta=theta)
     phi, square = tree(pos, q, order, square=True).fmm(theta=theta)
     assert rms(square, ref) * gain < rms(taylor, ref)
     assert rms(phi, phi_ref) < 10.0 * rms(taylor, ref)
@@ -167,6 +167,27 @@ def test_simulation_option():
     built = sim.build_tree()
     assert built.square
     sim.step(1e-6)
+
+
+def test_default():
+    """On for line charges on the CPU, off where it is not available."""
+    pos, q = cloud(500)
+    assert tree(pos, q, 8).square and tree(pos, q, 8, compiled=False).square
+    assert not tree(pos, q, 8, square=False).square
+    assert not tree(pos, q, 8, symmetric=True).square
+    assert not FlatQuadtree(pos, q, ROOT).square
+    np.testing.assert_array_equal(
+        tree(pos, q, 8).fmm()[1], tree(pos, q, 8, square=True).fmm()[1]
+    )
+
+
+@pytest.mark.parametrize("order", [1, 2, 24, 64])
+@pytest.mark.parametrize("theta", [0.05, 0.5, 0.9, 0.99])
+def test_never_worse_than_the_usual_translations(order, theta):
+    pos, q = cloud(1500)
+    _, ref = direct_field(pos, pos, q, exclude=np.arange(len(q)), kernel="log")
+    usual = rms(tree(pos, q, order, square=False).fmm(theta=theta)[1], ref)
+    assert rms(tree(pos, q, order).fmm(theta=theta)[1], ref) < 1.02 * usual + 2e-14
 
 
 def test_refusals():

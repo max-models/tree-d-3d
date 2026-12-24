@@ -31,8 +31,9 @@ import numpy as np
 #: capacity over circumradius of a square: the asymptotic error ratio per order
 CAPACITY_RATIO = gamma(0.25) ** 2 / (2.0 * pi**1.5) / sqrt(2.0)
 
-#: highest degree of the exact translation matrices (their binomials stay finite)
-MAX_DEGREE = 400
+#: highest degree of the exact translation matrices: more changes nothing below order 64
+#: at theta < 0.99, and the tables of 400 degrees take seconds
+MAX_DEGREE = 200
 
 #: classes kept per order and degree before the table starts afresh
 MAX_CLASSES = 8192
