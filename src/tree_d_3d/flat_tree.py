@@ -35,7 +35,7 @@ import scope_profiler as sp
 from maybempi import collectives
 from methodcard import ConvergenceProblem, Rule, method
 
-from tree_d_3d import _cartesian
+from tree_d_3d import _cartesian, _square
 from tree_d_3d._profiling import _PROFILE_TAGS
 from tree_d_3d._utils import _check, _device, _finite, _host, _points
 from tree_d_3d.constants import K_E
@@ -379,6 +379,8 @@ def _fmm_problem() -> ConvergenceProblem:
     corners of the root: those two interact by one M2L, the rest by P2P. Shrinking the
     clusters by ``s`` leaves the tree as it is, so the error is the truncation error of
     that M2L and the L2P, ``O(s^{p+1})`` in the potential and ``O(s^p)`` in the field.
+    With the usual translations: those optimal on the square cells spread the error over
+    the cell, so it does not vanish for charges at its centre.
     """
     rng = np.random.default_rng(2)
     centres = np.array([[-0.75, -0.25, 0.75, 0.25], [0.75, 0.25, -0.75, -0.25]])
@@ -389,7 +391,13 @@ def _fmm_problem() -> ConvergenceProblem:
     def error(size: float) -> dict[str, float]:
         pos = (centres[:, :, None] + size * offsets).reshape(2, -1)
         tree = FlatQuadtree(
-            pos, charges, Quad(0.0, 0.0, 1.0), leaf_capacity=3, kernel="log", order=2
+            pos,
+            charges,
+            Quad(0.0, 0.0, 1.0),
+            leaf_capacity=3,
+            kernel="log",
+            order=2,
+            square=False,
         )
         phi, field = tree.fmm(theta=0.5)
         phi_exact, exact = direct_field(
@@ -451,6 +459,14 @@ class FlatQuadtree:
     ``2 k_e q r / r**2``. It uses complex multipole expansions of ``order``
     terms, so accuracy can be raised by raising ``order`` as well as by
     lowering ``theta``.
+
+    The translations of `fmm` for line charges are optimal on the square cells of the
+    tree rather than on disks (`tree_d_3d._square`): the same moments and ``order``, no
+    slower, with 1.6 times less error at order 8, 2.5 at order 12 and 7 at order 18
+    (rms, median over test clouds); up to order 4 it gains nothing. Neutral clusters
+    much smaller than their cells can lose (1.3 times the error). ``square=False``
+    gives the usual translations, which ``symmetric=True``, CuPy arrays and `fmm_at`
+    always use.
 
     ``comm`` (an MPI communicator) shares the cells' moments out over its ranks,
     each summing a run of cells with an even share of the particles; every rank
@@ -755,6 +771,7 @@ class FlatQuadtree:
         kernel: str = "coulomb",
         order: int | None = None,
         symmetric: bool = False,
+        square: bool | None = None,
         comm=None,
     ) -> None:
         if kernel not in _KERNELS:
@@ -771,9 +788,17 @@ class FlatQuadtree:
         self.comm = comm if compiled else None
         #: FMM translations truncated by total degree (exact pair antisymmetry).
         self.symmetric = bool(symmetric)
+        available = kernel == "log" and not self.symmetric
+        if square and not available:
+            raise ValueError("square needs kernel='log' and symmetric=False")
         self._compiled = bool(compiled)
         # the active backend's arrays; NumPy for the uncompiled (Python) kernels
         self._xp = xp if compiled else np
+        on_host = not compiled or xp.get_backend() == "numpy"
+        if square and not on_host:
+            raise ValueError("square translations run on NumPy arrays only")
+        #: FMM translations optimal on square cells (``kernel="log"``, NumPy arrays).
+        self.square = available and on_host if square is None else bool(square)
         _finite("half_size", root_quad.half, positive=True)
         _finite("xmid", root_quad.xmid)
         _finite("ymid", root_quad.ymid)
@@ -826,6 +851,54 @@ class FlatQuadtree:
             self._kernels.pair_csr(m2l[share], count, 1, rows, partners, cursor)
             self._traversals[key] = (rows, partners)
         return self._traversals[key]
+
+    def _m2l_square(self, theta: float, rows, partners, share: slice, local) -> None:
+        """The M2L by matrices optimal on square cells (`tree_d_3d._square`).
+
+        The classes of the partners and their matrices are kept with the lists.
+        """
+        key = ("m2l_square", theta, share.start, share.stop)
+        if key not in self._traversals:
+            size = 1024
+            while True:
+                edge_class = np.empty(len(partners), dtype=np.int64)
+                classes = np.empty((size, 3), dtype=np.int64)
+                slots = np.full(4 * size, -1, dtype=np.int64)
+                counts = np.zeros(2, dtype=np.int64)
+                self._kernels.m2l_classes(
+                    rows,
+                    partners,
+                    self.node_center,
+                    self.node_half,
+                    self.node_depth,
+                    slots,
+                    edge_class,
+                    classes,
+                    counts,
+                )
+                if not counts[1]:
+                    break
+                size *= 4
+            found = _square.tables(classes[: counts[0]], self.order, theta)
+            self._traversals[key] = (edge_class, *found)
+        edge_class, table_re, table_im = self._traversals[key]
+        radius = np.sqrt(2.0) * self.node_half
+        scale = radius[:, None] ** np.arange(self.order + 1)
+        scaled_re, scaled_im = np.zeros_like(scale), np.zeros_like(scale)
+        self._kernels.fmm_m2l_table_host(
+            rows,
+            partners,
+            edge_class,
+            table_re,
+            table_im,
+            np.log(radius),
+            self.moment_re / scale,
+            self.moment_im / scale,
+            scaled_re,
+            scaled_im,
+        )
+        local[0][...] += scaled_re / scale
+        local[1][...] += scaled_im / scale
 
     def _fmm_shares(self, theta: float) -> tuple[slice, slice, slice]:
         """This rank's M2L pairs, leaves (for L2P) and P2P pairs, each an even share."""
@@ -1432,6 +1505,7 @@ class FlatQuadtree:
             "traversal": r"(a, b) \to \begin{cases} \text{M2L} & \sqrt2\,(h_a + h_b) < \theta\, d_{ab} \\ \text{P2P} & a = b \text{ a leaf, or two leaves} \\ \text{split } a \text{ or } b & \text{otherwise (the larger, not a leaf)} \end{cases}",
             "m2l": r"b_0 \mathrel{+}= a_0\ln t - \sum_{k=1}^{p}\frac{a_k}{k\,t^k}, \qquad b_l \mathrel{+}= \frac{(-1)^{l+1}a_0}{l\,t^l} - \frac{(-1)^l}{t^l}\sum_{k=1}^{k_{\max}}\frac{a_k}{k}\binom{k+l-1}{l}\frac{1}{t^k}, \qquad t = c_\mathrm{dst} - c_\mathrm{src}",
             "truncation": r"k_{\max} = p \ \text{(rectangle)}, \qquad k_{\max} = p - l \ \text{(triangle, } \texttt{symmetric=True}\text{)}",
+            "square": r"\mathsf T \to \mathsf C\,\mathsf T_\infty\,\mathsf C^{\mathsf T}, \qquad u^k \approx \sum_{m \le p} C_{mk} u^m \ \text{closest in } \int_\square |f'|^2 \, dA \qquad \text{(line charges, on the CPU)}",
             "l2l": r"b^\mathrm{child}_m \mathrel{+}= \sum_{l=m}^{p} \binom{l}{m} b_l\, s^{\,l-m}, \qquad s = c_\mathrm{child} - c_\mathrm{parent}",
             "l2p": r"W = \sum_{l=0}^{p} b_l u^l, \qquad \phi \mathrel{+}= -2\operatorname{Re} W, \qquad E_x - iE_y \mathrel{+}= 2W', \qquad u = z_i - c_\mathrm{leaf}",
             "p2p": r"\phi_i \mathrel{+}= -\sum_j q_j \ln\left(r_{ij}^2 + \varepsilon^2\right), \qquad \mathbf E_i \mathrel{+}= 2\sum_j \frac{q_j\, \mathbf d_{ij}}{r_{ij}^2 + \varepsilon^2}",
@@ -1446,8 +1520,9 @@ class FlatQuadtree:
             r"`fmm_at`: the same traversal between a tree of the targets and the sources' tree, one way, with exact sums between their leaves",
             r"the local expansion $\Phi_L(z) = \sum_l b_l (z - c)^l$ of degree $p$ about each cell centre; $\ln t$ on the principal branch, which shifts $b_0$ by $2\pi i a_0$ and drops out of $\operatorname{Re}$",
             r"the triangle truncation makes the mutual pair forces exactly antisymmetric (same error order, larger constant)",
+            r"log kernel on the CPU, unless `square=False` or `symmetric=True`: the powers above $p$ enter by their best approximation of degree $p$ on the square cells ($\mathsf T_\infty$ the untruncated M2L matrix, $\mathsf C$ the approximation); the error is asymptotically $0.835^{p+1}$ of the truncation's, the ratio of the square's logarithmic capacity to its circumradius, but does not vanish for charges at the cell centres",
             r"log kernel: softening acts on the P2P pairs only; no automatic error control: $\theta$ and $p$ set the accuracy",
-            r"the error of an M2L is $O((r/d)^{p+1})$ in the potential and $O((r/d)^{p})$ in the field, $r/d$ the cluster size over the cell distance; the declared orders are those at the $p = 2$ of the test problem",
+            r"the error of an M2L is $O((r/d)^{p+1})$ in the potential and $O((r/d)^{p})$ in the field, $r/d$ the cluster size over the cell distance; the declared orders are those at the $p = 2$ of the test problem, with `square=False`",
         ),
         references=(
             "[Greengard and Rokhlin, J. Comput. Phys. 73, 325 (1987)](https://doi.org/10.1016/0021-9991(87)90140-9)",
@@ -1508,17 +1583,20 @@ class FlatQuadtree:
         host = isinstance(self.pos, np.ndarray)
         if host and m2l_share.stop > m2l_share.start:
             rows, partners = self._m2l_rows(theta, m2l, m2l_share)
-            k.fmm_m2l_host(
-                rows,
-                partners,
-                self.node_center,
-                self.node_center,
-                self.moment_re,
-                self.moment_im,
-                self._m2l_coefficients(),
-                local_re,
-                local_im,
-            )
+            if self.square:
+                self._m2l_square(theta, rows, partners, m2l_share, (local_re, local_im))
+            else:
+                k.fmm_m2l_host(
+                    rows,
+                    partners,
+                    self.node_center,
+                    self.node_center,
+                    self.moment_re,
+                    self.moment_im,
+                    self._m2l_coefficients(),
+                    local_re,
+                    local_im,
+                )
         if not host and m2l_share.stop > m2l_share.start:
             k.fmm_m2l(
                 m2l[m2l_share],

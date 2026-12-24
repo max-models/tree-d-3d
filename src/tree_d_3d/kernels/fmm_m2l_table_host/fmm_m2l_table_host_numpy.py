@@ -1,0 +1,40 @@
+"""The version of the ``fmm_m2l_table_host`` kernel for machines without Pyccel.
+
+The translations of ``fmm_m2l_table_host_pyccel.py``, one matrix product per class over
+all of its (destination, source) cell pairs.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from tree_d_3d.kernels._vectorized import expand
+
+
+def fmm_m2l_table_host(
+    row_start,
+    sources,
+    edge_class,
+    table_re,
+    table_im,
+    log_radius,
+    moment_re,
+    moment_im,
+    local_re,
+    local_im,
+):
+    """Add the multipoles of the partners of every cell: see ``fmm_m2l_table_host_pyccel``."""
+    dst, edge = expand(row_start[:-1], row_start[1:])
+    src = np.asarray(sources[edge], dtype=np.intp)
+    kind = edge_class[edge]
+    moments = moment_re + 1j * moment_im
+    total = np.zeros(local_re.shape, dtype=np.complex128)
+    order = np.argsort(kind, kind="stable")
+    bounds = np.searchsorted(kind[order], np.arange(table_re.shape[0] + 1))
+    for c in range(table_re.shape[0]):
+        part = order[bounds[c] : bounds[c + 1]]
+        table = table_re[c] + 1j * table_im[c]
+        np.add.at(total, dst[part], moments[src[part]] @ table)
+    np.add.at(total[:, 0], dst, moments[src, 0] * log_radius[dst])
+    local_re += total.real
+    local_im += total.imag

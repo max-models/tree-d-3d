@@ -47,7 +47,8 @@ def run(n=300):
     tree = FlatQuadtree(pos, q, Quad(0, 0, 1), leaf_capacity=4)
     out["bh"] = tree.evaluate(pos, exclude=exclude, theta=0.6, softening=0.01)
     out["direct"] = direct_field(pos, pos, q, softening=0.01, exclude=exclude)
-    log = FlatQuadtree(pos, q, Quad(0, 0, 1), kernel="log", order=10)
+    # the translations of the GPU, on both backends
+    log = FlatQuadtree(pos, q, Quad(0, 0, 1), kernel="log", order=10, square=False)
     out["log_bh"] = log.evaluate(pos, exclude=exclude, theta=0.5)
     out["fmm"] = log.fmm()
     return {k: tuple(np.asarray(xp.to_numpy(a)) for a in v) for k, v in out.items()}

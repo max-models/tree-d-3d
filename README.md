@@ -135,13 +135,14 @@ with xp.use_backend("cupy"):
 ```
 
 The field error is that of the float64 FMM at the same `theta` and
-`order`, down to about 1e-6. `precision="float64"` keeps the particles
-on the host and uses `FlatQuadtree`. Reading `sim.positions`, a body’s
-`pos` or another particle attribute copies the particles to the host and
-back, so do it only when you need them. After a step, read the attribute
-again before you use or change it: an array kept from before is out of
-date, and changes to it are lost. `python benchmarks/device_step.py`
-times a step on the CPU and the GPU.
+`order` (for line charges with `square=False`), down to about 1e-6.
+`precision="float64"` keeps the particles on the host and uses
+`FlatQuadtree`. Reading `sim.positions`, a body’s `pos` or another
+particle attribute copies the particles to the host and back, so do it
+only when you need them. After a step, read the attribute again before
+you use or change it: an array kept from before is out of date, and
+changes to it are lost. `python benchmarks/device_step.py` times a step
+on the CPU and the GPU.
 
 ## Profiling
 

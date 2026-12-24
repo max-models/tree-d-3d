@@ -22,6 +22,8 @@ src/tree_d_3d/
   simulation.py        ElectrostaticSimulation (pusher, walls, absorbing shapes), AbsorbedParticles
   electrodes.py        BoundaryIntegralElectrodes, Conductor, Face, TabulatedField,
                        conductors_from_shape, segment_field, periodic_log_kernel
+  _square.py           M2L matrices optimal on square cells, tabulated by cell-pair class
+  identities.py        exact identities of the self-field; removal of net force and torque
   strip.py             GroundedStripField: line charges between two grounded plates
   bodies.py            ChargedBody: one particle; becomes a view into simulation arrays
   quad.py              Quad: a square cell (centre, half size)
@@ -241,3 +243,7 @@ order, assumptions, a symbolic check in `_*_rules` and a convergence problem in 
 - With `comm`, every rank must call the collective methods (builds, diagnostics).
 - Finite-theta walk forces are not pairwise symmetric; `symmetric=True` truncates the log
   FMM by total degree to make pair forces exactly antisymmetric.
+- `square` (the default of the log FMM on NumPy arrays) replaces the Taylor M2L matrix by tabulated ones
+  (`m2l_classes`, `fmm_m2l_table_host`, `_square.tables`); not with `symmetric`, not in `fmm_at`.
+- An array allocated inside an OpenMP loop of a Pyccel kernel needs its name *and*
+  `<name>_ptr` in the private clauses (`kernels/tests/test_openmp_scratch.py`).

@@ -18,7 +18,7 @@ interaction kernels, chosen per tree with `kernel=`:
   PIC).
 
 Each equation on these pages is declared on the code that implements it, as a method card, and
-checked by the tests: eighteen closed forms against SymPy rules, five discretisations against
+checked by the tests: twenty-three closed forms against SymPy rules, five discretisations against
 their order of convergence. The pages of the section list the cards module by module; this one
 shows how they fit together.
 
@@ -43,6 +43,9 @@ shows how they fit together.
 
 <MethodCard name="tree_d_3d.flat_tree.FlatQuadtree.fmm" headingLevel={3} />
 
+   On the CPU the line-charge translations are optimal on the
+   [square cells](/tree-d-3d/examples/square-cells/) instead of on disks: less error from the
+   same moments.
 4. **[Macroparticles](/tree-d-3d/numerics/bodies/)** carry a weight on mass and charge, so
    $q/m$ is kept.
 5. **[Particle pusher](/tree-d-3d/numerics/simulation/):** an electric half-kick, the exact
@@ -57,7 +60,8 @@ shows how they fit together.
    sources.
 
 The [reference tree](/tree-d-3d/numerics/reference/) is the walk of step 2 as a readable
-object tree. Two codes stand beside the pipeline: the
+object tree. The [identities](/tree-d-3d/numerics/identities/) of the self-field test a tree or FMM field
+without a direct sum. Two codes stand beside the pipeline: the
 [smooth-membership FMM](/tree-d-3d/numerics/smooth/), a NumPy prototype whose forces are the
 exact gradient of a smooth energy, and the classic gravitational
 [Barnes-Hut code](/tree-d-3d/numerics/gravity/).
