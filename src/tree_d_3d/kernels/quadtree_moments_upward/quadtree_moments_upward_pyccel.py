@@ -1,7 +1,8 @@
 """The Pyccel version (CPU) of the ``quadtree_moments_upward`` kernel of the tree.
 
-``quadtree_moments_upward_numpy.py`` next to this file is the version for machines
-without Pyccel, with the same arguments; the folder's ``__init__.py`` declares the
+``quadtree_moments_upward_cuda.cu`` next to this file is the CUDA version (GPU) and
+``quadtree_moments_upward_numpy.py`` the version for machines without Pyccel, with
+the same arguments; the folder's ``__init__.py`` declares the
 kernel (see `tree_d_3d.kernels`). The flat quadtree is described in
 `tree_d_3d.flat_tree`.
 """

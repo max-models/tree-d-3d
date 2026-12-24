@@ -99,8 +99,8 @@ rules/                 branch rule sets (JSON)
 CuPy arrays (compiled with NVRTC, includes `barnes_hut.cuh`) and the Pyccel version on NumPy
 arrays, compiled on first use and cached; without Pyccel (Pyodide) the `_numpy.py` version.
 `_kernels(compiled)` in `kernels/__init__.py` returns them as a namespace; `compiled=False`
-gives the plain-Python reference versions (tests). `KERNEL_NAMES` have CUDA and Metal
-versions; `HOST_KERNEL_NAMES` have no CUDA version (Pyccel + NumPy). Kernels report failures in a
+gives the plain-Python reference versions (tests). `KERNEL_NAMES` have a CUDA
+version, `HOST_KERNEL_NAMES` have none, and `METAL_KERNEL_NAMES` have a Metal one. Kernels report failures in a
 `status` array that `_utils._check` turns into exceptions (coincident charges without
 softening; stack too deep on the GPU).
 

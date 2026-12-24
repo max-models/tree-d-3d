@@ -1,7 +1,7 @@
 """The Pyccel version (CPU) of the ``quadtree_moments`` kernel of the Barnes-Hut and FMM solvers.
 
-``quadtree_moments_cuda.cu`` next to this file is the CUDA version (GPU) and ``quadtree_moments_numpy.py`` the
-version for machines without Pyccel, all with the same arguments; the folder's
+``quadtree_moments_numpy.py`` next to this file is the version for machines
+without Pyccel and ``quadtree_moments_metal.py`` the Metal one, with the same arguments; the folder's
 ``__init__.py`` declares the kernel (see `tree_d_3d.kernels`). The flat
 quadtree is described in `tree_d_3d.flat_tree`.
 """
