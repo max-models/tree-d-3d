@@ -66,6 +66,15 @@ without a direct sum. Two codes stand beside the pipeline: the
 exact gradient of a smooth energy, and the classic gravitational
 [Barnes-Hut code](/tree-d-3d/numerics/gravity/).
 
+## Single precision on the GPU
+
+`DeviceFMM` evaluates the equations of the FMM card in float32 for both kernels. It loses no
+digits to large coordinates: lengths are in root widths, a particle is stored relative to the
+centre of its leaf, the centres differ by numbers that float32 holds exactly, and pairs closer
+than 1/64 of a cell half-width take their difference in float64. The expansions are scaled by
+the cell size ($a_n/h^n$, $b_l h^l$). The round-off is about $10^{-6}$ of the field, below the
+truncation error at the default $\theta$ and orders. The particle push stays in float64.
+
 ## Units and conventions
 
 The kernels return raw potentials and fields; the callers multiply by
@@ -78,7 +87,8 @@ are component-major, $(2, N)$.
 ## Not in the model
 
 - No 3D geometry or octree yet: positions, fields and trees are planar.
-- No GPU version of the Coulomb FMM or of `fmm_at`; the walk keeps the Coulomb quadrupole; no
+- On the GPU the Coulomb FMM is in single precision only (`DeviceFMM`), and there is no
+  `fmm_at`; the walk keeps the Coulomb quadrupole; no
   error estimate or automatic choice of $\theta$ and $p$.
 - For line charges, softening only in the direct pairs: the far cells of the log tree and the
   FMM are unsoftened (the smooth-membership FMM has a compact softening with an exact far field).

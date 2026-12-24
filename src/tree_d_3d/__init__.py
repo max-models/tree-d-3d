@@ -5,6 +5,7 @@ The particles move in a plane for now; full 3D, on an octree, is planned.
 * `FlatQuadtree` and `direct_field`: fields of point charges (the 3D
   Coulomb kernel) or line charges (``kernel="log"``, the 2D Poisson kernel) at
   arbitrary targets, by tree walk, FMM or direct sum, on NumPy or CuPy arrays.
+* `DeviceFMM`: the FMM of both kernels in single precision on the GPU (CuPy).
 * `ElectrostaticSimulation`: time integration of `ChargedBody`
   particles with an optional uniform magnetic field, absorbing walls and absorbing
   `simgeometry` shapes.
@@ -32,6 +33,7 @@ import scope_profiler as sp
 from tree_d_3d._profiling import PROFILE_TAG
 from tree_d_3d.bodies import ChargedBody
 from tree_d_3d.constants import K_E
+from tree_d_3d.device_fmm import DeviceFMM
 from tree_d_3d.electrodes import (
     BoundaryIntegralElectrodes,
     Conductor,
@@ -64,6 +66,7 @@ __all__ = [
     "BoundaryIntegralElectrodes",
     "ChargedBody",
     "Conductor",
+    "DeviceFMM",
     "ElectrostaticSimulation",
     "Face",
     "FlatNode",
