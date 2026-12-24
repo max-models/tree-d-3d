@@ -7,6 +7,13 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- A 3D octree port: `FlatOctree` and `Cube` for point charges at arbitrary 3D positions,
+  with the Barnes-Hut walk through quadrupole moments, the Cartesian FMM (`fmm` and
+  `fmm_at`), `direct_field` dispatching on the position dimension, and the readable
+  `ReferenceOctree`. New kernels (Pyccel, NumPy, CUDA and Metal where applicable) cover
+  the octree build and moments, the 3D walk and direct sum, pair energy, and the Cartesian
+  FMM. `ElectrostaticSimulation` integrates 2D (`Quad`) or 3D (`Cube`) particles, with
+  `ChargedBody` accepting a `z` coordinate and `z` absorbing walls.
 - FMM translations for line charges that are optimal on the square cells of the tree instead of on
   disks, now the default on the CPU (`square=False` in `FlatQuadtree` and `ElectrostaticSimulation`
   gives the usual ones). The same moments and order with a median 1.6x (order 8), 2.5x (order 12)

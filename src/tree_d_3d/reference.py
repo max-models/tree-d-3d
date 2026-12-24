@@ -15,6 +15,10 @@ from methodcard import method
 from tree_d_3d._utils import _finite
 from tree_d_3d.bodies import ChargedBody
 from tree_d_3d.constants import K_E
+from tree_d_3d.octree_reference import (  # noqa: F401 -- re-exported here
+    ReferenceOctree,
+    ReferenceOctreeNode,
+)
 from tree_d_3d.quad import Quad
 
 

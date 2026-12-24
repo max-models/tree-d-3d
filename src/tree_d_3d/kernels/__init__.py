@@ -44,6 +44,13 @@ KERNEL_NAMES = (
     "fmm_downward",
     "fmm_evaluate",
     "soften_pairs",
+    "octree_octants",
+    "octree_scatter",
+    "octree_moments",
+    "octree_moments_upward",
+    "evaluate_octree",
+    "direct_sum_3d",
+    "pair_energy_3d",
 )
 
 #: The kernels with a Metal version: the Metal one of the moments sums every cell directly.
@@ -51,6 +58,7 @@ METAL_KERNEL_NAMES = (
     *(name for name in KERNEL_NAMES if not name.endswith("_moments_upward")),
     "quadtree_moments",
     "log_quadtree_moments",
+    "octree_moments",
 )
 
 #: Kernels without a CUDA version (Pyccel and NumPy versions): the GPU does their work otherwise.
@@ -71,6 +79,14 @@ HOST_KERNEL_NAMES = (
     "dual_traverse",
     "log_targets_host",
     "cart_targets_host",
+    "octree_build",
+    "cart3_moments_upward",
+    "cart3_m2l_host",
+    "cart3_downward",
+    "cart3_evaluate_host",
+    "cart3_targets_host",
+    "octree_traverse",
+    "dual_traverse3",
 )
 
 _COMPILED: bool | None = None

@@ -3,9 +3,10 @@
 tree-d-3d computes mesh-free electric fields of many charges by a Barnes-Hut tree walk, a
 fast multipole method (FMM) or the exact direct sum, and adds a particle pusher
 (`ElectrostaticSimulation`) and a boundary-integral (panel) solver for electrodes
-(`BoundaryIntegralElectrodes`). Despite the name everything is 2D today: positions lie in the
-xy plane, with the 3D Coulomb kernel of point charges or the log kernel of line charges along
-z; a 3D octree is planned, not present. It builds on cunumpy (array backend and the
+(`BoundaryIntegralElectrodes`). The quadtree solver works in the xy plane, with the 3D
+Coulomb kernel of point charges or the log kernel of line charges along z; the 3D octree
+(`octree.py`, `cube.py`, `octree_reference.py`) supports point charges in full 3D. The panel
+electrodes and absorbing objects are 2D. It builds on cunumpy (array backend and the
 `KernelPackage` that compiles the kernels), simgeometry (2D shapes for electrodes and
 absorbers), maybempi (optional MPI), scope-profiler and methodcard; the examples use
 plasma-plots and plasmacoll. picnic uses it for its open field boundary
@@ -19,6 +20,11 @@ panels, `direct_field` and `FlatQuadtree`.
 src/tree_d_3d/
   __init__.py          public API (re-exports), registers the profiling tag
   flat_tree.py         FlatQuadtree (array quadtree: build, moments, walk, FMM), direct_field
+  octree.py            FlatOctree (3D array octree: build, moments, walk, Cartesian FMM),
+                       FlatOctreeNode, direct_field_3d
+  cube.py              Cube: a 3D cell (centre, half size)
+  octree_reference.py  ReferenceOctree: readable 3D object tree matching FlatOctree
+  _cartesian3d.py      index tables of the 3D Cartesian expansions
   simulation.py        ElectrostaticSimulation (pusher, walls, absorbing shapes), AbsorbedParticles
   electrodes.py        BoundaryIntegralElectrodes, Conductor, Face, TabulatedField,
                        conductors_from_shape, segment_field, periodic_log_kernel
@@ -187,6 +193,7 @@ order, assumptions, a symbolic check in `_*_rules` and a convergence problem in 
 ## Tests, examples and docs
 
 - `src/tree_d_3d/tests/`: one file per topic: `test_tree_build.py`, `test_flat_tree.py`,
+  `test_octree.py`, `test_octree_simulation.py`,
   `test_log_tree.py`, `test_fmm.py` (fields against `direct_field`), `test_simulation.py`,
   `test_electrostatics.py`, `test_absorbing_walls.py`, `test_electrodes.py`,
   `test_fast_panels.py` (GMRES), `test_electrode_images.py` (period, faces),

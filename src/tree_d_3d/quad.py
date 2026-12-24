@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from tree_d_3d.cube import Cube
+
+__all__ = ["Cube"]
+
 
 class Quad:
     """Represents a quadrant in the quadtree."""

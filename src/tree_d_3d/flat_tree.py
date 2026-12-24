@@ -40,6 +40,11 @@ from tree_d_3d._profiling import _PROFILE_TAGS
 from tree_d_3d._utils import _check, _device, _finite, _host, _points
 from tree_d_3d.constants import K_E
 from tree_d_3d.kernels import _kernels
+from tree_d_3d.octree import (  # noqa: F401 -- 3D counterparts re-exported here
+    FlatOctree,
+    FlatOctreeNode,
+    direct_field_3d,
+)
 from tree_d_3d.quad import Quad
 
 #: Highest expansion order of the CUDA FMM kernels (TREE_D_3D_MAX_ORDER).
@@ -137,9 +142,33 @@ def direct_field(
     ``pos`` ``(2, N)`` and ``charge`` ``(N,)`` are the sources. ``exclude[i]``
     is the index of a source skipped for target ``i`` (-1 for none). ``kernel``
     is ``"coulomb"`` or ``"log"`` (line charges), as for `FlatQuadtree`.
+    With three-component positions ``(3, N)``, ``"coulomb"`` is the 3D point-charge
+    kernel and the field has shape ``(3, M)`` (`tree_d_3d.octree.FlatOctree`).
     """
     if kernel not in _KERNELS:
         raise ValueError(f"kernel must be one of {_KERNELS}")
+    target_shape = getattr(targets, "shape", None)
+    pos_shape = getattr(pos, "shape", None)
+    if (
+        target_shape is not None
+        and len(target_shape) == 2
+        and target_shape[0] == 3
+        or pos_shape is not None
+        and len(pos_shape) == 2
+        and pos_shape[0] == 3
+    ):
+        if kernel != "coulomb":
+            raise ValueError("the 3D direct sum only supports kernel='coulomb'")
+        from tree_d_3d.octree import direct_field_3d
+
+        return direct_field_3d(
+            targets,
+            pos,
+            charge,
+            softening=softening,
+            exclude=exclude,
+            compiled=compiled,
+        )
     module = xp if compiled else np
     targets = _points(targets, "targets", compiled=compiled)
     pos = _points(pos, "pos", compiled=compiled)

@@ -5,7 +5,9 @@ description: Evaluate fields with a tree, the FMM or a direct sum, and run a sim
 
 First, ensure that `tree-d-3d` is [installed](/tree-d-3d/getting-started/installation/).
 
-Arrays of particles are component-major: positions have shape `(2, N)`.
+Arrays of particles are component-major: positions have shape `(2, N)` in 2D and `(3, N)` on
+the 3D octree (`FlatOctree`, `Cube`, `direct_field_3d`; `direct_field` dispatches on the
+number of components).
 
 ```python
 import numpy as np
@@ -41,6 +43,21 @@ sim = ElectrostaticSimulation(
 for _ in range(100):
     sim.step()
 print(sim.get_total_energy())
+```
+
+The 3D octree takes positions `(3, N)` and a `Cube` root, and supports the walk, the Cartesian
+FMM and the exact direct sum:
+
+```python
+from tree_d_3d import Cube, FlatOctree, direct_field
+
+pos3 = rng.uniform(-1.0, 1.0, (3, 5000))
+tree3 = FlatOctree(pos3, charge, Cube(0.0, 0.0, 0.0, 1.0))
+phi3, field3 = tree3.evaluate(pos3, exclude=others, theta=0.5, softening=1e-3)
+phi3_fmm, field3_fmm = tree3.fmm(theta=0.5, softening=1e-3)
+phi3_ref, field3_ref = direct_field(
+    pos3, pos3, charge, softening=1e-3, exclude=others
+)
 ```
 
 On the CuPy backend (`cunumpy.use_backend("cupy")`) the trees and direct sums take and
