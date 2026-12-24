@@ -55,9 +55,7 @@ pos3 = rng.uniform(-1.0, 1.0, (3, 5000))
 tree3 = FlatOctree(pos3, charge, Cube(0.0, 0.0, 0.0, 1.0))
 phi3, field3 = tree3.evaluate(pos3, exclude=others, theta=0.5, softening=1e-3)
 phi3_fmm, field3_fmm = tree3.fmm(theta=0.5, softening=1e-3)
-phi3_ref, field3_ref = direct_field(
-    pos3, pos3, charge, softening=1e-3, exclude=others
-)
+phi3_ref, field3_ref = direct_field(pos3, pos3, charge, softening=1e-3, exclude=others)
 ```
 
 On the CuPy backend (`cunumpy.use_backend("cupy")`) the trees and direct sums take and

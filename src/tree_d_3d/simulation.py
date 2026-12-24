@@ -777,7 +777,7 @@ class ElectrostaticSimulation:
         if not np.all(np.isfinite((low, high))):
             raise ValueError("Particle positions must be finite; reduce dt")
         b = self.bounds
-        if self._dimension == 2:
+        if isinstance(b, Quad):
             lo = np.minimum(low, [b.xmid - b.half, b.ymid - b.half])
             hi = np.maximum(high, [b.xmid + b.half, b.ymid + b.half])
             if np.any(lo < (b.xmid - b.half, b.ymid - b.half)) or np.any(
@@ -802,6 +802,7 @@ class ElectrostaticSimulation:
         device = self._to_device()
         if device.field is None or (potential and device.phi is None):
             self._cover(*device.extent())
+        assert isinstance(self.bounds, Quad)  # 3D runs on the host
         device.compute_fields(
             self.bounds,
             theta=self.theta,
@@ -910,7 +911,7 @@ class ElectrostaticSimulation:
         vel[:, mobile] += 0.5 * self.dt * self._electric[:, mobile] * inv_mass
         self._set_forces()
 
-    def _device_step(self) -> DeviceFMM | FlatQuadtree | None:
+    def _device_step(self) -> DeviceFMM | FlatQuadtree | FlatOctree | None:
         """`step` with the particles on the GPU."""
         device = self._device_fields(potential=False)
         absorbing = bool(self._walls or self._objects)
@@ -1004,7 +1005,7 @@ class ElectrostaticSimulation:
         leaf = self.leaf_capacity
         if leaf is None:
             leaf = 32 if self._resolve_method(charges) == "fmm" else 8
-        if self._dimension == 3:
+        if isinstance(self.bounds, Cube):
             return FlatOctree(
                 positions,
                 charges,

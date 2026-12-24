@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 from methodcard import method
 
@@ -21,7 +23,7 @@ class ReferenceOctreeNode:
         self.total_abs_charge = 0.0
         self.dipole = np.zeros(3)
         self.second_moment = np.zeros((3, 3))
-        self.children_nodes: tuple[ReferenceOctreeNode, ...] = (None,) * 8
+        self.children_nodes: tuple[Any, ...] = (None,) * 8
 
     def is_external(self) -> bool:
         return self.children_nodes[0] is None
