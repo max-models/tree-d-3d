@@ -279,3 +279,16 @@ def test_absorbed_and_remaining_charge_add_up():
     # no remaining particle sits in a plate or outside the chamber
     assert not np.any(objects["slit"].contains_points(sim.positions))
     assert np.all(np.hypot(*sim.positions) <= 0.95)
+
+
+def test_a_corner_exit_counts_for_the_wall_crossed_deepest():
+    bodies = [
+        ChargedBody(0.9, 0.9, vx=1, vy=3, charge=0),
+        ChargedBody(0.9, 0.9, vx=3, vy=1, charge=0),
+    ]
+    for names in (("x_max", "y_max"), ("y_max", "x_max")):
+        copies = [ChargedBody(*b.pos, *b.vel, charge=0) for b in bodies]
+        walls = dict.fromkeys(names, 1.0)
+        sim = Simulation(copies, Quad(0, 0, 1), dt=0.5, absorbing_walls=walls)
+        sim.step()
+        assert list(sim.absorbed.wall) == ["y_max", "x_max"]

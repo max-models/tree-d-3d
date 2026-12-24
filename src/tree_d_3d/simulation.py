@@ -299,8 +299,7 @@ class ElectrostaticSimulation:
     particle attribute brings the particles back to the host, and the next step takes
     them to the GPU again: read the attribute again after a step before using or
     changing it, since an array kept from before is out of date and changes to it are
-    lost. Steps that absorb a particle, and all steps with
-    ``absorbing_objects``, go through the host as well. ``precision="float64"`` keeps
+    lost. Absorption runs on the GPU too. ``precision="float64"`` keeps
     the particles on the host and uses `FlatQuadtree`.
 
     ``comm``, an MPI communicator, shares the particles out over its ranks: each
@@ -316,36 +315,38 @@ class ElectrostaticSimulation:
     charges = _particle_array("_charges", "Charges ``(N,)``.")
     fixed = _particle_array("_fixed", "Whether each particle never moves, ``(N,)``.")
 
+    def _set_forces(self) -> None:
+        """The total force from the electric one and the velocities."""
+        vel = self._velocities
+        self._forces[:] = self._electric + self._charges * self.B_z * np.stack(
+            (vel[1], -vel[0])
+        )
+
+    def _keep_rows(self, rows: np.ndarray) -> None:
+        """Drop the other particles from the host arrays; `_bind_bodies` does the bodies."""
+        for name in ("_positions", "_velocities", "_forces"):
+            setattr(self, name, np.take(getattr(self, name), rows, axis=1))
+        for name in ("_masses", "_charges", "_fixed"):
+            setattr(self, name, getattr(self, name)[rows])
+        self._members = rows if self._members is None else self._members[rows]
+        self._sources = None
+
     def _pull(self) -> None:
         """Bring the host arrays up to date with the particles on the GPU."""
         device = self._device
         if device is None or not self._device_ahead:
             return
         self._device_ahead = False
+        if device.rows is not None:
+            self._keep_rows(_host(device.rows))
+            device.rows = None
         self._positions[...] = _host(device.positions)
         self._velocities[...] = _host(device.velocities)
         self._electric = device.electric(self.k_e)
-        vel = self._velocities
-        self._forces[...] = self._electric + self._charges * self.B_z * np.stack(
-            (vel[1], -vel[0])
-        )
+        self._set_forces()
 
-    def _adopt(self) -> None:
-        """Move body state into ``(2, N)`` arrays and point each body at its column."""
-        self._pull()
-        n = len(self.bodies)
-
-        def columns(name):
-            rows = np.array([getattr(b, name) for b in self.bodies], dtype=float)
-            return np.ascontiguousarray(rows.reshape(n, 2).T)
-
-        self._positions = columns("pos")
-        self._velocities = columns("vel")
-        self._forces = columns("force")
-        self._masses = np.array([b.mass for b in self.bodies], dtype=float)
-        self._charges = np.array([b.charge for b in self.bodies], dtype=float)
-        self._fixed = np.array([b.fixed for b in self.bodies], dtype=bool)
-        for i, body in enumerate(self.bodies):
+    def _point_bodies(self) -> None:
+        for i, body in enumerate(self._bodies):
             body._bind(
                 self._positions,
                 self._velocities,
@@ -356,6 +357,36 @@ class ElectrostaticSimulation:
                 i,
                 self,
             )
+        self._bound = len(self._bodies)
+
+    def _bind_bodies(self) -> None:
+        """Drop the absorbed bodies and point the others at their columns.
+
+        Left until someone looks at the bodies: it takes a Python loop over all of them.
+        """
+        if self._members is None:
+            return
+        self._bodies = [self._bodies[i] for i in self._members]
+        self._members = None
+        self._point_bodies()
+
+    def _adopt(self) -> None:
+        """Move body state into ``(2, N)`` arrays and point each body at its column."""
+        self._pull()
+        self._bind_bodies()
+        n = len(self._bodies)
+
+        def columns(name):
+            rows = np.array([getattr(b, name) for b in self._bodies], dtype=float)
+            return np.ascontiguousarray(rows.reshape(n, 2).T)
+
+        self._positions = columns("pos")
+        self._velocities = columns("vel")
+        self._forces = columns("force")
+        self._masses = np.array([b.mass for b in self._bodies], dtype=float)
+        self._charges = np.array([b.charge for b in self._bodies], dtype=float)
+        self._fixed = np.array([b.fixed for b in self._bodies], dtype=bool)
+        self._point_bodies()
         self._electric = np.zeros((2, n))
         self._potential = np.zeros(n)
         self._potential_done = False
@@ -367,8 +398,32 @@ class ElectrostaticSimulation:
         self._device_ahead = False
         self._host_touched = True
 
-    def _entered_objects(self, start: np.ndarray | None) -> np.ndarray:
-        """The name of the object each particle entered first along its step ("": none).
+    @staticmethod
+    def _polygon_times(packed, slot, start, end) -> np.ndarray:
+        """Where along each step it met the polygon object in its slot, on the host."""
+        from simgeometry.kernels.polygon_hits import object_hit_times
+
+        time = np.zeros(len(slot))
+        begin = end if start is None else start
+        vertices, offsets = _host(packed.vertices), _host(packed.offsets)
+        for k in np.unique(slot):
+            rows = slot == k
+            time[rows] = object_hit_times(
+                vertices,
+                offsets,
+                int(packed.first_host[k]),
+                int(packed.last_host[k]),
+                int(packed.inverted_host[k]),
+                begin[0, rows],
+                begin[1, rows],
+                end[0, rows],
+                end[1, rows],
+                np.full(int(rows.sum()), start is not None),
+            )
+        return time
+
+    def _entered_objects(self, end, start):
+        """The index of the object each particle entered first along its step (-1: none).
 
         ``Polygon`` and ``Aperture2D`` objects are tested together by
         simgeometry's swept polygon kernel (exact along the step), the other
@@ -376,100 +431,71 @@ class ElectrostaticSimulation:
         polygonal shapes, sampled otherwise) and ``contains_points``. Where a
         step meets both kinds, the earlier crossing wins.
         """
-        from simgeometry.kernels.polygon_hits import object_hit_times
         from simgeometry.polygon_objects import polygon_objects
 
-        end = self._positions
         n = end.shape[1]
-        names = list(self._objects)
         shapes = list(self._objects.values())
-        moved = (
-            np.zeros(0, dtype=int)
-            if start is None
-            else np.flatnonzero(np.any(start != end, axis=0))
-        )
         # the other shapes: parameter of the first crossing along the step, 0 for
         # an end inside without one, 2 for no hit (the polygon kernel's convention)
         packed = polygon_objects(shapes)
         polygon_index = () if packed is None else packed.index
-        other_time = np.full(n, 2.0)
-        other = np.full(n, -1)
-        for index, shape in enumerate(shapes):
-            if index in polygon_index:
-                continue
-            time = np.where(_host(shape.contains_points(end)).astype(bool), 0.0, 2.0)
-            if start is not None and moved.size:
-                hits = shape.crossings(start[:, moved], end[:, moved])
-                crossed = _host(hits.hit).astype(bool)
-                time[moved[crossed]] = _host(hits.fraction)[crossed]
+        others = [k for k in range(len(shapes)) if k not in polygon_index]
+        moved = begin = stop = None
+        if start is not None and others:
+            moved = xp.flatnonzero(xp.any(start != end, axis=0))
+            begin, stop = xp.take(start, moved, axis=1), xp.take(end, moved, axis=1)
+        other_time = xp.full(n, 2.0)
+        other = xp.full(n, -1)
+        for index in others:
+            time = xp.where(shapes[index].contains_points(end), 0.0, 2.0)
+            if moved is not None and moved.size:
+                hits = shapes[index].crossings(begin, stop)
+                time[moved] = xp.where(hits.hit, hits.fraction, time[moved])
             earlier = time < other_time
-            other_time[earlier] = time[earlier]
-            other[earlier] = index
-        first = other
-        if packed is not None:
-            alive = xp.ones(n, dtype=bool)
-            slot = _host(
-                packed.absorb(
-                    _device(end),
-                    alive,
-                    start=None if start is None else _device(start),
+            other_time = xp.where(earlier, time, other_time)
+            other = xp.where(earlier, index, other)
+        if packed is None:
+            return other
+        slot = packed.absorb(end, xp.ones(n, dtype=bool), start=start)
+        polygon = xp.where(slot >= 0, xp.asarray(np.asarray(packed.index))[slot], -1)
+        # steps that met both a polygon object and another shape
+        both = xp.flatnonzero((slot >= 0) & (other >= 0))
+        polygon_time = xp.zeros(n)
+        if both.size:
+            polygon_time[both] = xp.asarray(
+                self._polygon_times(
+                    packed,
+                    _host(slot[both]),
+                    None if start is None else _host(xp.take(start, both, axis=1)),
+                    _host(xp.take(end, both, axis=1)),
                 )
             )
-            polygon = np.full(n, -1)
-            polygon[slot >= 0] = np.asarray(packed.index)[slot[slot >= 0]]
-            # steps that met both a polygon object and another shape
-            both = np.flatnonzero((slot >= 0) & (other >= 0))
-            polygon_time = np.zeros(n)
-            if both.size:
-                x1, y1 = end[0, both], end[1, both]
-                x0, y0 = (x1, y1) if start is None else (start[0, both], start[1, both])
-                vertices, offsets = _host(packed.vertices), _host(packed.offsets)
-                for k in np.unique(slot[both]):
-                    rows = slot[both] == k
-                    polygon_time[both[rows]] = object_hit_times(
-                        vertices,
-                        offsets,
-                        int(packed.first_host[k]),
-                        int(packed.last_host[k]),
-                        int(packed.inverted_host[k]),
-                        x0[rows],
-                        y0[rows],
-                        x1[rows],
-                        y1[rows],
-                        np.full(int(rows.sum()), start is not None),
-                    )
-            take = (polygon >= 0) & (
-                (other < 0)
-                | (polygon_time < other_time)
-                | ((polygon_time == other_time) & (polygon < other))
-            )
-            first = np.where(take, polygon, other)
-        result = np.full(n, "", dtype=object)
-        result[first >= 0] = np.asarray(names, dtype=object)[first[first >= 0]]
-        return result
+        take = (polygon >= 0) & (
+            (other < 0)
+            | (polygon_time < other_time)
+            | ((polygon_time == other_time) & (polygon < other))
+        )
+        return xp.where(take, polygon, other)
 
-    def _outside_walls(
-        self, start: np.ndarray | None = None
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """Mask of absorbed particles, and the name of the deepest wall crossed or object entered.
+    def _absorbers(self, end, start=None):
+        """What absorbs each particle: an index into walls, then objects, or -1.
 
-        With ``start`` (the positions before the drift) a particle also enters
-        an object when its step crosses the object's boundary. Walls take
-        precedence over objects.
+        ``end`` and ``start`` are arrays of the active backend. The deepest wall crossed,
+        else the object entered. With ``start`` (the positions before the drift) a particle
+        also enters an object when its step crosses the object's boundary.
         """
-        n = self.num_particles
-        depth = np.zeros(n)
-        name = np.full(n, "", dtype=object)
-        for wall, axis, sign, value in self._walls:
-            beyond = sign * (self._positions[axis] - value)
-            deeper = beyond > depth
-            depth[deeper] = beyond[deeper]
-            name[deeper] = wall
+        n = end.shape[1]
+        depth = xp.zeros(n)
+        absorber = xp.full(n, -1)
+        for index, (_, axis, sign, value) in enumerate(self._walls):
+            beyond = sign * (end[axis] - value)
+            absorber = xp.where(beyond > depth, index, absorber)
+            depth = xp.maximum(depth, beyond)
         if self._objects:
-            entered = self._entered_objects(start)
-            free = name == ""
-            name[free] = entered[free]
-        return name != "", name
+            entered = self._entered_objects(end, start)
+            free = (absorber < 0) & (entered >= 0)
+            absorber = xp.where(free, len(self._walls) + entered, absorber)
+        return absorber
 
     def _parse_precision(self, precision: str | None) -> str:
         """The precision of the FMM: by default float32 on the GPU, else float64."""
@@ -514,10 +540,14 @@ class ElectrostaticSimulation:
         comm=None,
         precision: str | None = None,
     ) -> None:
-        self.bodies = list(bodies)
+        self._bodies = list(bodies)
+        #: rows of `_bodies` that are left, if bodies were absorbed since `_bind_bodies`
+        self._members: np.ndarray | None = None
+        #: whether a caller holds `_bodies`, and so may change it
+        self._bodies_shared = False
         #: the MPI communicator over which the particles are shared out (``None``: one process)
         self.comm = comm
-        if len({id(b) for b in self.bodies}) != len(self.bodies):
+        if len({id(b) for b in self._bodies}) != len(self._bodies):
             raise ValueError("Each particle must be a distinct object")
         FlatQuadtree(
             np.zeros((2, 0)),
@@ -573,17 +603,42 @@ class ElectrostaticSimulation:
         self._adopt()
         #: Removed particles with their state just after crossing a wall.
         self.absorbed = AbsorbedParticles()
-        outside, _ = self._outside_walls()
-        if np.any(outside):
+        if self.num_particles and bool(
+            (self._absorbers(_device(self._positions)) >= 0).any()
+        ):
             raise ValueError(
                 "Particles must start inside the absorbing walls and outside the "
                 "absorbing objects"
             )
 
+    @property
+    def bodies(self) -> list[ChargedBody]:
+        """The bodies in the simulation, without the absorbed ones.
+
+        Reading it brings the particles back from the GPU. The next step adopts bodies
+        that are added to the list or removed from it.
+        """
+        self._pull()
+        self._bind_bodies()
+        self._bodies_shared = True
+        return self._bodies
+
     def _expose(self) -> None:
         """Before anyone outside reads or writes the host arrays."""
         self._pull()
         self._host_touched = True
+
+    def _settle(self) -> None:
+        """Before anyone outside reads or writes a body."""
+        self._expose()
+        self._bind_bodies()
+
+    @bodies.setter
+    def bodies(self, bodies: Sequence[ChargedBody]) -> None:
+        self._settle()
+        self._bodies = list(bodies)
+        self._bodies_shared = False
+        self._bound = -1
 
     def _leave_device(self) -> None:
         """Continue on the host: its arrays become the particles' only state."""
@@ -634,9 +689,8 @@ class ElectrostaticSimulation:
             self._charges,
             self._fixed,
         )
-        if (
-            self._device is None
-            or self._device.positions.shape != self._positions.shape
+        if self._device is None or (
+            self._host_touched and self._device.positions.shape != self._positions.shape
         ):
             self._device = DeviceParticles(*arrays)
         elif self._host_touched:
@@ -677,66 +731,91 @@ class ElectrostaticSimulation:
         self._tree = device.solver
         return device
 
+    def _record_absorbed(self, rows, absorber, positions, velocities, forces) -> None:
+        """Record the particles in ``rows`` of the host arrays, which still hold them."""
+        names = [wall[0] for wall in self._walls] + list(self._objects)
+        if self._bodies_shared:
+            # rows index into `_bodies` from here on: keep them safe from the caller
+            self._bodies = list(self._bodies)
+            self._bodies_shared = False
+        members = rows if self._members is None else self._members[rows]
+        bodies = [self._bodies[i] for i in members]
+        masses, charges, fixed = (
+            self._masses[rows],
+            self._charges[rows],
+            self._fixed[rows],
+        )
+        self.absorbed.record(
+            bodies,
+            time=self.current_time + self.dt,
+            walls=[names[k] for k in absorber],
+            positions=positions,
+            velocities=velocities,
+            masses=masses,
+            charges=charges,
+        )
+        for i, body in enumerate(bodies):
+            # Detach, so the body keeps its state at absorption.
+            body._bind(
+                positions[:, i : i + 1].copy(),
+                velocities[:, i : i + 1].copy(),
+                forces[:, i : i + 1].copy(),
+                masses[i : i + 1].copy(),
+                charges[i : i + 1].copy(),
+                fixed[i : i + 1].copy(),
+                0,
+            )
+
     def _absorb(self, start: np.ndarray | None = None) -> None:
         """Remove particles beyond a wall or inside an object and record them.
 
         ``start`` holds the positions before the drift, for the swept object test.
         """
-        if not self._walls and not self._objects:
+        if not (self._walls or self._objects) or not self.num_particles:
             return
-        if len(self.bodies) != self.num_particles:
-            self._adopt()
-            start = None
-        outside, name = self._outside_walls(start)
-        if not np.any(outside):
-            return
-        removed = np.flatnonzero(outside)
-        self.absorbed.record(
-            [self.bodies[i] for i in removed],
-            time=self.current_time + self.dt,
-            walls=list(name[removed]),
-            positions=self._positions[:, removed],
-            velocities=self._velocities[:, removed],
-            masses=self._masses[removed],
-            charges=self._charges[removed],
+        absorber = _host(
+            self._absorbers(
+                _device(self._positions), None if start is None else _device(start)
+            )
         )
-        for i in removed:
-            # Detach, so the body keeps its state at absorption.
-            body = self.bodies[i]
-            body._bind(
-                self._positions[:, i : i + 1].copy(),
-                self._velocities[:, i : i + 1].copy(),
-                self._forces[:, i : i + 1].copy(),
-                self._masses[i : i + 1].copy(),
-                self._charges[i : i + 1].copy(),
-                self._fixed[i : i + 1].copy(),
-                0,
-            )
-        self._host_touched = True
-        keep = ~outside
-        self.bodies = [b for b, k in zip(self.bodies, keep) if k]
-        self._positions = np.ascontiguousarray(self._positions[:, keep])
-        self._velocities = np.ascontiguousarray(self._velocities[:, keep])
-        self._forces = np.ascontiguousarray(self._forces[:, keep])
-        self._masses = self._masses[keep]
-        self._charges = self._charges[keep]
-        self._fixed = self._fixed[keep]
-        for i, body in enumerate(self.bodies):
-            body._bind(
-                self._positions,
-                self._velocities,
-                self._forces,
-                self._masses,
-                self._charges,
-                self._fixed,
-                i,
-                self,
-            )
-        self._electric = np.ascontiguousarray(self._electric[:, keep])
-        self._potential = self._potential[keep]
+        gone = np.flatnonzero(absorber >= 0)
+        if not gone.size:
+            return
+        self._record_absorbed(
+            gone,
+            absorber[gone],
+            self._positions[:, gone],
+            self._velocities[:, gone],
+            self._forces[:, gone],
+        )
+        self._keep_rows(np.flatnonzero(absorber < 0))
         self._field_state = None
-        self._sources = None
         self._tree = None
+
+    def _device_absorb(self, device: DeviceParticles, start, before) -> None:
+        """`_absorb` on the GPU: only the absorbed particles come to the host.
+
+        ``before`` holds the field and velocities at the start of the step, for the force
+        that an absorbed body keeps.
+        """
+        absorber = self._absorbers(device.positions, start)
+        gone = xp.flatnonzero(absorber >= 0)
+        if not gone.size:
+            return
+        rows = gone if device.rows is None else device.rows[gone]
+        rows = _host(rows)
+        field, velocities = (_host(xp.take(a, gone, axis=1)) for a in before)
+        forces = self._charges[rows] * (
+            self.k_e * field + self.B_z * np.stack((velocities[1], -velocities[0]))
+        )
+        self._record_absorbed(
+            rows,
+            _host(absorber[gone]),
+            _host(xp.take(device.positions, gone, axis=1)),
+            _host(xp.take(device.velocities, gone, axis=1)),
+            forces,
+        )
+        device.keep(xp.flatnonzero(absorber < 0))
 
     def _final_kick(self) -> None:
         """The second electric half-kick, and the total forces, on the host."""
@@ -744,28 +823,18 @@ class ElectrostaticSimulation:
         mobile = ~self._fixed
         inv_mass = 1 / self._masses[mobile]
         vel[:, mobile] += 0.5 * self.dt * self._electric[:, mobile] * inv_mass
-        self._forces[:] = self._electric + self._charges * self.B_z * np.stack(
-            (vel[1], -vel[0])
-        )
+        self._set_forces()
 
     def _device_step(self) -> DeviceFMM | FlatQuadtree | None:
-        """`step` with the particles on the GPU; they return to the host to be absorbed."""
+        """`step` with the particles on the GPU."""
         device = self._device_fields(potential=False)
-        start = None
-        if self._objects:
-            self._pull()
-            start = self._positions.copy()
+        absorbing = bool(self._walls or self._objects)
+        start = device.positions.copy() if self._objects else None
+        before = (device.field, device.velocities.copy()) if absorbing else None
         device.kick_drift(self.k_e, self.B_z, self.dt)
         self._device_ahead = True
-        if self._objects or self._walls:
-            lo, hi = device.extent()
-            beyond = any(
-                (hi if sign > 0 else -lo)[axis] > sign * value
-                for _, axis, sign, value in self._walls
-            )
-            if self._objects or beyond:
-                self._pull()
-                self._absorb(start)
+        if absorbing:
+            self._device_absorb(device, start, before)
         if not self._on_device():
             # absorption left too few charges for the FMM
             self._leave_device()
@@ -779,6 +848,8 @@ class ElectrostaticSimulation:
 
     @property
     def num_particles(self) -> int:
+        if self._device is not None and self._device_ahead:
+            return self._device.positions.shape[1]
         return self._positions.shape[1]
 
     @property
@@ -866,7 +937,7 @@ class ElectrostaticSimulation:
 
         With a communicator, the tree of every rank's particles (collective).
         """
-        if len(self.bodies) != self.num_particles:
+        if len(self._bodies) != self._bound:
             self._adopt()
         self._pull()
         sources = self._all_sources()
@@ -931,7 +1002,7 @@ class ElectrostaticSimulation:
         with ``potential=True`` computes the fields again with it.
         Returns the tree used, or None for direct summation.
         """
-        if len(self.bodies) != self.num_particles:
+        if len(self._bodies) != self._bound:
             self._adopt()
         if self._on_device():
             device = self._device_fields(potential)
@@ -1031,7 +1102,7 @@ class ElectrostaticSimulation:
         evaluated here and read as zero; call `compute_fields` for them.
         """
         self.dt = _finite("dt", self.dt if dt is None else dt, positive=True)
-        if len(self.bodies) != self.num_particles:
+        if len(self._bodies) != self._bound:
             self._adopt()
         if self._on_device():
             tree = self._device_step()
@@ -1039,6 +1110,8 @@ class ElectrostaticSimulation:
             self.iteration += 1
             return tree
         self.compute_fields(include_fixed=False, potential=False)
+        if self._walls or self._objects:
+            self._set_forces()  # an absorbed body keeps the force at the start of its step
         mobile = ~self._fixed
         inv_mass = 1 / self._masses[mobile]
         vel = self._velocities
@@ -1115,7 +1188,7 @@ class ElectrostaticSimulation:
                     )
                 local = float(0.5 * self.k_e * self._charges @ phi)
             return float(collectives.allsum(self.comm, local))
-        if not len(self.bodies):
+        if not self.num_particles:
             return 0.0
         if not exact:
             self.compute_fields()
@@ -1148,6 +1221,7 @@ class ElectrostaticSimulation:
         return self.get_kinetic_energy() + self.get_potential_energy(exact)
 
     def get_total_charge(self) -> float:
+        self._pull()
         return float(collectives.allsum(self.comm, float(np.sum(self._charges))))
 
     def get_center_of_mass(self) -> np.ndarray:

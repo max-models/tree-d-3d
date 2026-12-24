@@ -112,9 +112,10 @@ does not dispatch to them.
 
 **Simulation.** `ElectrostaticSimulation.__init__` adopts the bodies (`_adopt`: each
 `ChargedBody` becomes a view of a column of `positions`, `velocities`, ...). `step` =
-half kick, exact cyclotron drift, `_absorb` (walls by `_outside_walls`, objects by
+half kick, exact cyclotron drift, `_absorb` (walls by `_absorbers`, objects by
 `_entered_objects` over the whole step chord, using simgeometry), `compute_fields`, half
-kick. `compute_fields` caches the fields while positions, charges and parameters are
+kick. On the GPU `_device_step` does the same with `_device_absorb`; absorbed bodies leave
+`sim.bodies` when it is next read (`_bind_bodies`). `compute_fields` caches the fields while positions, charges and parameters are
 unchanged; `_resolve_method` picks direct (small N or theta 0), FMM or tree; `_make_tree`
 builds the `FlatQuadtree` (leaf 32 for FMM, 8 for the walk).
 
@@ -166,7 +167,7 @@ order, assumptions, a symbolic check in `_*_rules` and a convergence problem in 
 - Add a kernel: new folder `kernels/<name>/` with `__init__.py`, `_pyccel.py`, `_numpy.py`
   (and `_cuda.cu`, `_metal.py`); add the name to `KERNEL_NAMES` or `HOST_KERNEL_NAMES`.
 - Time integrator or magnetic field: `simulation.py` `ElectrostaticSimulation.step`.
-- Absorbing walls or objects: `simulation.py` `_parse_walls`, `_outside_walls`,
+- Absorbing walls or objects: `simulation.py` `_parse_walls`, `_absorbers`,
   `_entered_objects`, `_absorb`; `AbsorbedParticles`.
 - Field-method choice and caching: `ElectrostaticSimulation._resolve_method`,
   `compute_fields`, `_fields_current`; `DIRECT_THRESHOLD`.

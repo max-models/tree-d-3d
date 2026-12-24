@@ -71,9 +71,7 @@ with `square=False`), down to about 1e-6. `precision="float64"` keeps the partic
 and uses `FlatQuadtree`. Reading `sim.positions`, a body's `pos` or another particle attribute
 copies the particles to the host and back, so do it only when you need them. After a step, read
 the attribute again before you use or change it: an array kept from before is out of date, and
-changes to it are lost. A step that absorbs a particle at a wall, and every step with
-`absorbing_objects`, also goes through the host and takes much longer. `python
-benchmarks/device_step.py` times a step on the CPU and the GPU.
+changes to it are lost. `python benchmarks/device_step.py` times a step on the CPU and the GPU.
 
 Fields are returned without the Coulomb constant: multiply by `tree_d_3d.K_E` for SI units.
 The simulation includes it (`k_e=tree_d_3d.K_E` by default).

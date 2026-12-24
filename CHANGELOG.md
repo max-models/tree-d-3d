@@ -25,7 +25,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`precision=None` or `"float32"`; `"float64"` is the former path). Uniform 1M particles on an
   RTX PRO 4000 laptop GPU: 7.3 ms per step for point charges (before: 660 ms on the GPU) and
   8.8 ms for line charges (before: 2790 ms). `benchmarks/device_step.py` times it.
-  Absorption still runs on the host.
+  Absorption at walls and objects runs on the GPU as well; the bodies are updated when they are
+  read. An absorbed body keeps the force at the start of its last step, on both backends.
 - tree-d-3d runs in the browser with Pyodide, and a live demo page in the docs builds a
   quadtree there: sliders for the particles, leaf capacity, opening angle and a target redraw
   the cells, the target's Barnes-Hut walk and the field errors against the direct sum. It uses

@@ -31,6 +31,8 @@ class DeviceParticles:
         self.field = None
         self.phi = None
         self.solver: DeviceFMM | None = None
+        #: each particle's row in the host arrays, or None if they are the same
+        self.rows = None
         self._settings: tuple | None = None
         self.positions = xp.array(positions)
         self._set_rest(velocities, masses, charges, fixed)
@@ -46,6 +48,17 @@ class DeviceParticles:
             self.field = self.phi = None
         self.positions = new_positions
         self._set_rest(velocities, masses, charges, fixed)
+
+    def keep(self, rows) -> None:
+        """Drop the other particles; the host arrays keep them until they are read."""
+        self.positions = xp.take(self.positions, rows, axis=1)
+        self.velocities = xp.take(self.velocities, rows, axis=1)
+        self.masses, self.charges = self.masses[rows], self.charges[rows]
+        self.fixed = self.fixed[rows]
+        self.charge_to_mass = self.charge_to_mass[rows]
+        self.charged = int(xp.count_nonzero(self.charges))
+        self.rows = rows if self.rows is None else self.rows[rows]
+        self.field = self.phi = None
 
     def extent(self) -> np.ndarray:
         """``[[x_min, y_min], [x_max, y_max]]`` of the particles; NaN if one is not finite."""

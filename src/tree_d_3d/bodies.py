@@ -104,7 +104,7 @@ class ChargedBody:
     def _state(self, name: str) -> np.ndarray:
         """The array ``name`` that holds this body, brought back from the GPU if needed."""
         if self._owner is not None:
-            self._owner._expose()
+            self._owner._settle()
         return getattr(self, name)
 
     def reset_force(self) -> None:
