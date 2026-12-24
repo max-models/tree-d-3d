@@ -161,7 +161,6 @@ def explode(
     steps = int(round(t_end / dt))
     keep = set(np.linspace(0, steps, frames).round().astype(int)) if frames else set()
     times, rms, snapshots = [], [], []
-    tree = sim.build_tree()
     for step in range(steps + 1):
         times.append(sim.current_time)
         rms.append(float(np.sqrt(np.mean(np.sum(sim.positions**2, axis=0)))))
@@ -171,11 +170,11 @@ def explode(
                     "t": sim.current_time,
                     "pos": sim.positions.copy(),
                     "vel": sim.velocities.copy(),
-                    "tree": tree,
+                    "tree": sim.build_tree(),
                 }
             )
         if step < steps:
-            tree = sim.step()
+            sim.step()
     return {
         "t": np.array(times),
         "rms": np.array(rms),

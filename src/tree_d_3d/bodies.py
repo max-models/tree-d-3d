@@ -27,35 +27,43 @@ class ChargedBody:
     State lives in arrays. A simulation adopts its bodies, after which
     ``pos``, ``vel`` and ``force`` are views of columns of the simulation's
     ``(2, N)`` arrays, and reading or assigning any attribute reads or writes
-    them.
+    them. While a simulation runs on the GPU, an attribute read brings the arrays
+    back to the host: read it again after a step instead of keeping the view.
     """
 
     pos = property(
-        lambda self: self._pos[:, self._index],
-        lambda self, value: self._pos.__setitem__((slice(None), self._index), value),
+        lambda self: self._state("_pos")[:, self._index],
+        lambda self, value: self._state("_pos").__setitem__(
+            (slice(None), self._index), value
+        ),
     )
     vel = property(
-        lambda self: self._vel[:, self._index],
-        lambda self, value: self._vel.__setitem__((slice(None), self._index), value),
+        lambda self: self._state("_vel")[:, self._index],
+        lambda self, value: self._state("_vel").__setitem__(
+            (slice(None), self._index), value
+        ),
     )
     force = property(
-        lambda self: self._force[:, self._index],
-        lambda self, value: self._force.__setitem__((slice(None), self._index), value),
+        lambda self: self._state("_force")[:, self._index],
+        lambda self, value: self._state("_force").__setitem__(
+            (slice(None), self._index), value
+        ),
     )
     mass = property(
-        lambda self: float(self._mass[self._index]),
-        lambda self, value: self._mass.__setitem__(self._index, value),
+        lambda self: float(self._state("_mass")[self._index]),
+        lambda self, value: self._state("_mass").__setitem__(self._index, value),
     )
     charge = property(
-        lambda self: float(self._charge[self._index]),
-        lambda self, value: self._charge.__setitem__(self._index, value),
+        lambda self: float(self._state("_charge")[self._index]),
+        lambda self, value: self._state("_charge").__setitem__(self._index, value),
     )
     fixed = property(
-        lambda self: bool(self._fixed[self._index]),
-        lambda self, value: self._fixed.__setitem__(self._index, value),
+        lambda self: bool(self._state("_fixed")[self._index]),
+        lambda self, value: self._state("_fixed").__setitem__(self._index, value),
     )
 
-    def _bind(self, pos, vel, force, mass, charge, fixed, index) -> None:
+    def _bind(self, pos, vel, force, mass, charge, fixed, index, owner=None) -> None:
+        self._owner = owner
         self._pos, self._vel, self._force = pos, vel, force
         self._mass, self._charge, self._fixed = mass, charge, fixed
         self._index = index
@@ -92,6 +100,12 @@ class ChargedBody:
             np.array([bool(fixed)]),
             0,
         )
+
+    def _state(self, name: str) -> np.ndarray:
+        """The array ``name`` that holds this body, brought back from the GPU if needed."""
+        if self._owner is not None:
+            self._owner._expose()
+        return getattr(self, name)
 
     def reset_force(self) -> None:
         self.force.fill(0.0)

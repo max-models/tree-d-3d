@@ -7,6 +7,13 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `DeviceFMM`: the FMM for point and line charges on the GPU in float32, with the error of the
+  float64 FMM at the same `theta` and `order` down to about 1e-6. On the CuPy backend
+  `ElectrostaticSimulation` uses it and keeps its particles on the GPU between steps
+  (`precision=None` or `"float32"`; `"float64"` is the former path). Uniform 1M particles on an
+  RTX PRO 4000 laptop GPU: 7.3 ms per step for point charges (before: 660 ms on the GPU) and
+  8.8 ms for line charges (before: 2790 ms). `benchmarks/device_step.py` times it.
+  Absorption still runs on the host.
 - tree-d-3d runs in the browser with Pyodide, and a live demo page in the docs builds a
   quadtree there: sliders for the particles, leaf capacity, opening angle and a target redraw
   the cells, the target's Barnes-Hut walk and the field errors against the direct sum. It uses

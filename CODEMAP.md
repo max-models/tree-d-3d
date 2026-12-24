@@ -154,6 +154,11 @@ order, assumptions, a symbolic check in `_*_rules` and a convergence problem in 
 - Coulomb FMM: `FlatQuadtree._coulomb_fmm`, `_cartesian.py`; kernels `cart_*`.
 - FMM at arbitrary points: `FlatQuadtree.fmm_at`, `_dual_lists`, `_target_plan`;
   kernels `dual_traverse`, `log_targets_host`, `cart_targets_host`.
+- Single-precision FMM on the GPU: `device_fmm.py` `DeviceFMM` (`build`, `fmm`), all phases in
+  `kernels/device_fmm/device_fmm.cu`, compiled per order; tests `test_device_fmm.py`.
+- Particles on the GPU between steps: `_device_state.py` `DeviceParticles`,
+  `simulation.py` `_on_device`, `_device_step`, `_pull`, `_expose`; push in
+  `kernels/device_push/`.
 - Direct sum / softening: `direct_field`; kernels `direct_sum`, `direct_log_sum`,
   `pair_energy`, `soften_pairs`.
 - Add a kernel: new folder `kernels/<name>/` with `__init__.py`, `_pyccel.py`, `_numpy.py`
@@ -217,8 +222,12 @@ order, assumptions, a symbolic check in `_*_rules` and a convergence problem in 
   special cases for empty trees and empty shares.
 - Trees copy positions and charges: rebuild after particles move; `set_charges` only for new
   charges at the same points.
-- The Coulomb FMM and `fmm_at` run on NumPy arrays only; with `method="auto"` the simulation
-  uses the walk for point charges on CuPy and on MPI ranks.
+- `FlatQuadtree`'s Coulomb FMM and `fmm_at` run on NumPy arrays only; with `method="auto"` the
+  simulation uses `DeviceFMM` on CuPy in one process, and the walk for point charges on MPI
+  ranks or with `precision="float64"`.
+- A simulation on the GPU: `sim.positions`, `body.pos`, ... are properties that download the
+  particles and make the next step upload them again. Inside `simulation.py` use the
+  underscored arrays after `_pull()`. A view kept from before a step is stale.
 - Metal versions compute in float32 (about 1e-5 relative error) and are not used by the
   solvers.
 - Kernel build options come from cunumpy's `KernelPackage`: `TREE_D_3D_KERNEL_CACHE`,
