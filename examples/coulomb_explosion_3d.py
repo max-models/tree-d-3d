@@ -57,7 +57,7 @@ NAMES = {"fmm": "FMM", "tree": "tree walk", "direct": "direct sum"}
 def _stretch_variable(time) -> np.ndarray:
     """``u`` of ``sqrt(2) t = u + sinh(2 u) / 2``, by Newton's method (``kappa = 1``)."""
     target = np.sqrt(2.0) * np.asarray(time, dtype=float)
-    # below 1/2 asinh(2 y) the left side is too small: Newton comes from above from here on
+    # this start lies above the root of a convex, rising function: Newton falls onto it
     u = 0.5 * np.arcsinh(2.0 * target)
     for _ in range(30):
         u = u - (u + 0.5 * np.sinh(2.0 * u) - target) / (1.0 + np.cosh(2.0 * u))
