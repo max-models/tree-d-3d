@@ -79,9 +79,15 @@ class ChargedBody:
         *,
         weight: float = 1.0,
         fixed: bool = False,
+        z: float | None = None,
+        vz: float = 0.0,
     ) -> None:
-        pos = np.array([[x], [y]], dtype=float)
-        vel = np.array([[vx], [vy]], dtype=float)
+        if z is None:
+            pos = np.array([[x], [y]], dtype=float)
+            vel = np.array([[vx], [vy]], dtype=float)
+        else:
+            pos = np.array([[x], [y], [z]], dtype=float)
+            vel = np.array([[vx], [vy], [vz]], dtype=float)
         if not np.all(np.isfinite([pos, vel])):
             raise ValueError("Particle position and velocity must be finite")
         self.weight = _finite("weight", weight, positive=True)
@@ -94,11 +100,48 @@ class ChargedBody:
         self._bind(
             pos,
             vel,
-            np.zeros((2, 1)),
+            np.zeros_like(pos),
             np.array([total_mass]),
             np.array([total_charge]),
             np.array([bool(fixed)]),
             0,
+        )
+
+    @classmethod
+    def from_position(
+        cls,
+        position,
+        velocity=None,
+        *,
+        mass: float = 1.0,
+        charge: float = 1.0,
+        weight: float = 1.0,
+        fixed: bool = False,
+    ) -> ChargedBody:
+        """A 2D or 3D body from position (and optionally velocity) sequences."""
+        pos = np.asarray(position, dtype=float).reshape(-1)
+        vel = (
+            np.zeros_like(pos)
+            if velocity is None
+            else np.asarray(velocity, dtype=float).reshape(-1)
+        )
+        if pos.shape[0] not in (2, 3) or vel.shape != pos.shape:
+            raise ValueError("position and velocity must have 2 or 3 components")
+        if pos.shape[0] == 2:
+            return cls(
+                pos[0], pos[1], vel[0], vel[1], mass, charge, weight=weight, fixed=fixed
+            )
+        return cls(
+            pos[0],
+            pos[1],
+            vel[0],
+            vel[1],
+            mass,
+            charge,
+            weight=weight,
+            fixed=fixed,
+            z=pos[2],
+            vz=vel[2],
         )
 
     def _state(self, name: str) -> np.ndarray:
@@ -110,5 +153,8 @@ class ChargedBody:
     def reset_force(self) -> None:
         self.force.fill(0.0)
 
-    def add_force(self, fx: float, fy: float) -> None:
-        self.force += (fx, fy)
+    def add_force(self, fx: float, fy: float, fz: float = 0.0) -> None:
+        if self.force.shape[0] == 2:
+            self.force += (fx, fy)
+        else:
+            self.force += (fx, fy, fz)

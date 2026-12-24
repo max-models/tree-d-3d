@@ -14,12 +14,15 @@ hero:
       variant: minimal
 ---
 
-tree-d-3d stands for *Tree Dynamics in 3D*. For now the particles move in a plane, with the 3D
-Coulomb field of point charges or the 2D field of line charges. Full 3D, on an octree, is planned.
+tree-d-3d stands for *Tree Dynamics in 3D*. The quadtree solvers work in a plane with the 3D
+Coulomb field of point charges or the 2D field of line charges; the octree solvers
+(`FlatOctree`, `Cube`) do full 3D electrostatics with the Barnes-Hut walk, the Cartesian FMM
+and direct sums, and `ElectrostaticSimulation` integrates particles in 2D or 3D.
 
 ## What is included
 
 - **Flat quadtree.** Point charges (3D Coulomb) or line charges (2D Poisson) at any targets, by Barnes-Hut tree walk or direct sum.
+- **Flat octree.** 3D point charges: Barnes-Hut walk through quadrupole moments, Cartesian FMM (`fmm`, `fmm_at`) and direct sums on NumPy, CuPy and Metal.
 - **Fast multipole method.** O(N) fields of line charges with a dual-tree traversal and complex multipole expansions.
 - **Simulation.** Second-order time integration with a uniform magnetic field, absorbing walls and objects, and cached fields.
 - **Electrodes.** Conductors at prescribed potentials by the panel method, built from any 2D simgeometry shape.

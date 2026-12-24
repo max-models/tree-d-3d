@@ -48,12 +48,13 @@ def _host(array) -> np.ndarray:
     return np.asarray(xp.to_numpy(array))
 
 
-def _points(array, name: str, *, compiled: bool = True):
-    """``array`` as a contiguous component-major ``(2, N)`` array of the active backend."""
+def _points(array, name: str, *, compiled: bool = True, dimension: int = 2):
+    """``array`` as a contiguous component-major ``(dimension, N)`` array of the active backend."""
     points = _device(array, compiled=compiled)
-    if points.ndim != 2 or points.shape[0] != 2:
+    if points.ndim != 2 or points.shape[0] != dimension:
         raise ValueError(
-            f"{name} must have shape (2, N) (component-major), got {points.shape}"
+            f"{name} must have shape ({dimension}, N) (component-major), "
+            f"got {points.shape}"
         )
     # A (2, 1) column picked by fancy indexing keeps F-order strides that NumPy still
     # flags as C-contiguous; Pyccel checks the strides, so canonicalize them.

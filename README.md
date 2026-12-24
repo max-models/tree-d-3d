@@ -12,12 +12,13 @@ analysis](https://github.com/max-models/tree-d-3d/actions/workflows/static_analy
 [![Python](https://img.shields.io/pypi/pyversions/tree-d-3d.png)](https://pypi.org/project/tree-d-3d/)
 
 **Tree Dynamics in 3D**: Barnes-Hut trees and fast multipole methods for
-charged particles, on NumPy, CuPy or the Apple GPU. Extracted from
+charged particles, on NumPy, CuPy or the Apple GPU. Flat quadtrees in
+the plane, flat octrees in three dimensions, extracted from
 [PICNIC](https://github.com/max-models/picnic).
 
-The particles move in a plane for now, with the 3D Coulomb field of
-point charges or the 2D field of line charges. Full 3D, on an octree, is
-planned.
+The particles move in a plane on the quadtree, or in three dimensions on
+the octree, with the 3D Coulomb field of point charges or (in 2D) the 2D
+field of line charges.
 
 - `FlatQuadtree`: a flat array quadtree with multipole moments. Fields
   of point charges (the 3D Coulomb kernel, `kernel="coulomb"`) or of
@@ -25,15 +26,19 @@ planned.
   by Barnes-Hut tree walk or the O(N) fast multipole method
   (`FlatQuadtree.fmm` at the sources, `FlatQuadtree.fmm_at` at other
   points; for point charges on the CPU).
+- `FlatOctree` and `Cube`: the full 3D octree for point charges at
+  `(3, N)` positions, with the Barnes-Hut walk (through quadrupole
+  moments), the Cartesian fast multipole method (`fmm` and `fmm_at`) and
+  the exact `direct_field`.
 - `direct_field`: the exact all-pairs sum, for small systems and
   reference results.
-- `ElectrostaticSimulation`: time integration of `ChargedBody`
-  particles, second order, with a uniform magnetic field `B_z`,
-  absorbing walls, absorbing objects (any 2D
-  [simgeometry](https://github.com/max-models/simgeometry) shape, tested
-  along the whole step so no particle jumps over a thin plate, with the
-  charge collected per object) and cached fields (one field evaluation
-  per step).
+- `ElectrostaticSimulation`: time integration of `ChargedBody` particles
+  in 2D (`Quad`) or 3D (`Cube`), second order, with a uniform magnetic
+  field `B_z`, absorbing walls, absorbing objects (2D
+  [simgeometry](https://github.com/max-models/simgeometry) shapes,
+  tested along the whole step so no particle jumps over a thin plate,
+  with the charge collected per object) and cached fields (one field
+  evaluation per step).
 - `GroundedStripField`: line charges between two grounded plates, by
   conformal mapping and the FMM, including the image force of the
   plates.
@@ -72,7 +77,10 @@ make install    # uv sync --extra dev, plus the pre-commit hooks
 
 ## Usage
 
-Arrays of particles are component-major: positions have shape `(2, N)`.
+Arrays of particles are component-major: positions have shape `(2, N)`
+in 2D and `(3, N)` in 3D (the octree classes `FlatOctree`, `Cube` and
+`direct_field_3d`; `direct_field` dispatches on the number of
+components).
 
 ``` python
 import numpy as np

@@ -6,9 +6,9 @@ requires = [ "setuptools", "wheel" ]
 [project]
 name = "tree-d-3d"
 version = "0.2.0"
-description = "Barnes-Hut trees and fast multipole methods for charged particles in a plane, on NumPy, CuPy or Metal."
+description = "Barnes-Hut trees and fast multipole methods for charged particles in a plane or in 3D, on NumPy, CuPy or Metal."
 readme = "README.md"
-keywords = [ "barnes-hut", "cupy", "electrostatics", "fast multipole method", "fmm", "n-body", "plasma", "pyccel", "quadtree" ]
+keywords = [ "barnes-hut", "cupy", "electrostatics", "fast multipole method", "fmm", "n-body", "octree", "plasma", "pyccel", "quadtree" ]
 authors = [ { name = "Max" } ]
 requires-python = ">=3.10"
 classifiers = [
