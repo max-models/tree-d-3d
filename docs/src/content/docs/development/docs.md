@@ -32,7 +32,7 @@ change them there, and update the version in `docs/package.json` and
 ## Requirements
 
 - Node 22 or newer.
-- The package installed with the `docs` extra: `pip install -e ".[docs]"` (this includes the
+- The package installed with the `docs` extra: `uv pip install -e ".[docs]"` (this includes the
   `examples` extra, since the example scripts plot with Plotly through `plasma-plots`).
 
 ## Commands

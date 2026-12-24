@@ -42,7 +42,7 @@ Usage::
     python examples/two_stream_instability.py [--output examples/output] [--quick]
 
 ``--quick`` uses fewer electrons (about a minute); ``--smoke`` is the tiny configuration the
-test suite runs. Needs Plotly (``pip install 'tree-d-3d[examples]'``).
+test suite runs. Needs Plotly (``uv sync --extra examples``).
 """
 
 from __future__ import annotations

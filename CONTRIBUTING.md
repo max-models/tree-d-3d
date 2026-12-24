@@ -10,14 +10,6 @@ cd tree-d-3d
 make install          # uv sync with the dev extra and the pre-commit hooks
 ```
 
-Without uv:
-
-```bash
-python -m venv env && source env/bin/activate
-pip install -e ".[dev]"
-pre-commit install
-```
-
 ## Develop
 
 - Format and lint with [ruff](https://docs.astral.sh/ruff/); the pre-commit hooks run it for you.

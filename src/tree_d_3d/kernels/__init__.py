@@ -146,8 +146,9 @@ def kernels_compiled() -> bool:
 def metal_kernel(name: str) -> Callable[..., None]:
     """Return the Metal version of kernel ``name``: a function with the Pyccel arguments.
 
-    Needs MLX and a Metal GPU (``pip install 'tree-d-3d[metal]'``); the arrays are NumPy
-    arrays, computed in float32 and written back into the output arrays.
+    Needs a Metal GPU and MLX, the ``metal`` extra
+    (``uv pip install 'tree-d-3d[metal] @ git+https://github.com/max-models/tree-d-3d'``);
+    the arrays are NumPy arrays, computed in float32 and written back into the output arrays.
 
     Raises:
         KeyError: If the kernel has no Metal version.

@@ -34,7 +34,7 @@ Usage::
     python examples/galaxy_collision.py [--output examples/output] [--quick]
 
 ``--quick`` uses fewer stars (well under a minute); ``--smoke`` is the tiny configuration the
-test suite runs. Needs Plotly (``pip install 'tree-d-3d[examples]'``).
+test suite runs. Needs Plotly (``uv sync --extra examples``).
 """
 
 from __future__ import annotations

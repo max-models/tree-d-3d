@@ -52,7 +52,7 @@ Usage::
 
 ``--quick`` uses fewer trajectories (a few minutes instead of ten); ``--smoke`` is the
 tiny configuration the test suite runs. Needs Plotly
-(``pip install 'tree-d-3d[examples]'``).
+(``uv sync --extra examples``).
 """
 
 from __future__ import annotations

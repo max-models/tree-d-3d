@@ -43,7 +43,7 @@ Usage::
 
 ``--quick`` uses a narrower emitter and a shorter run (a few minutes instead of a
 quarter of an hour); ``--smoke`` is the tiny configuration the test suite runs. Needs
-Plotly (``pip install 'tree-d-3d[examples]'``).
+Plotly (``uv sync --extra examples``).
 """
 
 from __future__ import annotations

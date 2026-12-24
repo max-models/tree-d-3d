@@ -46,7 +46,7 @@ Usage::
 
 ``--quick`` uses fewer ions and drift voltages up to ``60 k T / q`` (about a minute); ``--smoke`` is the
 tiny configuration the test suite runs. Needs Plotly and plasmacoll
-(``pip install 'tree-d-3d[examples]' plasmacoll``).
+(``uv sync --extra examples``).
 """
 
 from __future__ import annotations
