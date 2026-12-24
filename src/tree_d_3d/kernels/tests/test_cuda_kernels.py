@@ -79,6 +79,36 @@ def test_tree_build_is_identical(system, leaf_capacity):
 
 
 @pytest.mark.parametrize("kernel", ["coulomb", "log"])
+@pytest.mark.parametrize(
+    "case", [{}, {"max_depth": 3}, {"leaf_capacity": 5000}, {"order": 30}]
+)
+def test_moments_agree_with_the_cpu(system, kernel, case):
+    pos, charge = system
+
+    def moments():
+        tree = FlatQuadtree(pos, charge, ROOT, kernel=kernel, **case)
+        if kernel == "log":
+            power = xp.arange(tree.order + 1)
+            size = (tree.node_half[:, None] * np.sqrt(2.0)) ** power
+            higher = (tree.moment_re, tree.moment_im)
+        else:
+            size = tree.node_half[:, None] ** 2
+            higher = (tree.node_s,)
+        # each cell's moments relative to their bound, the sum of |q| r^n
+        bound = xp.maximum(tree.node_qabs, 1e-300)[:, None] * size
+        first = tree.node_qabs[:, None] * tree.node_half[:, None] + 1e-300
+        return (
+            tree.node_qabs,
+            tree.node_q / xp.maximum(tree.node_qabs, 1e-300),
+            tree.node_p / first,
+            *(m / xp.maximum(bound, 1e-300) for m in higher),
+        )
+
+    for gpu, cpu in zip(_on("cupy", moments), _on("numpy", moments)):
+        np.testing.assert_allclose(gpu, cpu, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("kernel", ["coulomb", "log"])
 def test_tree_and_direct_evaluation(system, kernel):
     pos, charge = system
     exclude = np.arange(pos.shape[1])

@@ -50,6 +50,23 @@ def run(n=300):
     log = FlatQuadtree(pos, q, Quad(0, 0, 1), kernel="log", order=10)
     out["log_bh"] = log.evaluate(pos, exclude=exclude, theta=0.5)
     out["fmm"] = log.fmm()
+    # moments: a tree of one leaf, one of no particles, and one cut off at max_depth
+    for name, count, options in (
+        ("tree", n, {}),
+        ("leaf", 5, {}),
+        ("none", 0, {}),
+        ("depth", n, {"max_depth": 2}),
+    ):
+        for kernel in ("coulomb", "log"):
+            some = FlatQuadtree(
+                pos[:, :count], q[:count], Quad(0, 0, 1), kernel=kernel, **options
+            )
+            # cell sizes are at most 1: moments compare to the sum of |q| of the root
+            if kernel == "log":
+                arrays = (some.node_qabs, some.node_p, some.moment_re, some.moment_im)
+            else:
+                arrays = (some.node_q, some.node_qabs, some.node_p, some.node_s)
+            out[f"moments {kernel} {name}"] = arrays
     return {k: tuple(np.asarray(xp.to_numpy(a)) for a in v) for k, v in out.items()}
 
 
@@ -104,11 +121,11 @@ failed |= not same or not expected_absorbed[0]
 print(f"absorb  {len(expected_absorbed[0])} absorbed {'ok' if same else 'MISMATCH'}")
 for key in expected:
     for a, b in zip(expected[key], actual[key]):
-        scale = np.abs(a).max()
+        scale = np.abs(a).max() or 1.0
         err = np.abs(a - b).max() / scale
-        ok = err < 1e-10
+        ok = a.shape == b.shape and err < (1e-12 if "moments" in key else 1e-10)
         failed |= not ok
-        print(f"{key:7s} rel. err {err:.2e} {'ok' if ok else 'MISMATCH'}")
+        print(f"{key:21s} rel. err {err:.2e} {'ok' if ok else 'MISMATCH'}")
 print("CUDA launches:", sorted(set(LAUNCHES)))
 print("FAILED" if failed else "OK")
 sys.exit(1 if failed else 0)

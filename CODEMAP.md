@@ -76,9 +76,9 @@ rules/                 branch rule sets (JSON)
    is one `quadtree_quadrants` + `quadtree_scatter` launch per level with prefix sums in
    between. `perm` is the tree order of the particles; `levels[d]:levels[d+1]` are the nodes
    at depth d.
-2. `_moments` fills the cell moments: on the CPU of one process one upward pass
-   (`quadtree_moments_upward` or `log_moments_upward`), else per cell
-   (`quadtree_moments`, `log_quadtree_moments`), shared over MPI ranks if `comm` is given.
+2. `_moments` fills the cell moments: one upward pass, leaves then M2M
+   (`quadtree_moments_upward` or `log_moments_upward`; on CuPy one launch per level). On the
+   CPU with `comm`, per cell (`quadtree_moments`, `log_quadtree_moments`), shared over the ranks.
 3. Evaluation:
    - `evaluate(targets)`: Barnes-Hut walk. CPU: `_evaluate_groups` sorts targets in Morton
      order and calls `evaluate_groups` (groups of `GROUP_SIZE` targets walk together).
@@ -100,7 +100,7 @@ CuPy arrays (compiled with NVRTC, includes `barnes_hut.cuh`) and the Pyccel vers
 arrays, compiled on first use and cached; without Pyccel (Pyodide) the `_numpy.py` version.
 `_kernels(compiled)` in `kernels/__init__.py` returns them as a namespace; `compiled=False`
 gives the plain-Python reference versions (tests). `KERNEL_NAMES` have CUDA and Metal
-versions; `HOST_KERNEL_NAMES` are CPU only (Pyccel + NumPy). Kernels report failures in a
+versions; `HOST_KERNEL_NAMES` have no CUDA version (Pyccel + NumPy). Kernels report failures in a
 `status` array that `_utils._check` turns into exceptions (coincident charges without
 softening; stack too deep on the GPU).
 

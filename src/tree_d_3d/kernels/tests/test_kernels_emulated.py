@@ -114,6 +114,25 @@ def _node_arrays(system):
     }
 
 
+def _upward(name, system, nodes, outputs, *extra):
+    """The CUDA moments kernel ``name``, launched level by level from the leaves up."""
+    levels = np.asarray(system["levels"], dtype=np.int64)
+    for depth in range(len(levels) - 2, -1, -1):
+        _emulated(name)(
+            system["pos"],
+            system["charge"],
+            system["tree"]["perm"],
+            levels[depth : depth + 2],
+            nodes["node_center"],
+            nodes["node_start"],
+            nodes["node_end"],
+            nodes["node_child"],
+            *extra,
+            *outputs.values(),
+            n_threads=int(levels[depth + 1] - levels[depth]),
+        )
+
+
 def test_quadtree_moments_and_evaluation(tmp_path, system):
     count = system["count"]
     nodes = _node_arrays(system)
@@ -139,20 +158,8 @@ def test_quadtree_moments_and_evaluation(tmp_path, system):
         nodes["node_end"],
         *expected.values(),
     )
-    arrays = {
-        **common,
-        **{k: nodes[k] for k in ("node_center", "node_start", "node_end")},
-        **moments,
-    }
-    results = _cuda(
-        tmp_path / "m",
-        "quadtree_moments",
-        arrays,
-        {"node_count": count},
-        count,
-        list(moments),
-    )
-    for name, result in zip(moments, results):
+    _upward("quadtree_moments_upward", system, nodes, moments)
+    for name, result in moments.items():
         np.testing.assert_allclose(
             result, expected[name], rtol=1e-13, atol=1e-13, err_msg=name
         )
@@ -286,7 +293,6 @@ def log_tree(system):
 
 
 def test_log_moments_and_evaluation(tmp_path, system, log_tree):
-    count = system["count"]
     nodes, expected = log_tree
     common = {
         "pos": system["pos"],
@@ -294,20 +300,10 @@ def test_log_moments_and_evaluation(tmp_path, system, log_tree):
         "perm": system["tree"]["perm"],
     }
     moments = {k: np.zeros_like(v) for k, v in expected.items()}
-    arrays = {
-        **common,
-        **{k: nodes[k] for k in ("node_center", "node_start", "node_end")},
-        **moments,
-    }
-    results = _cuda(
-        tmp_path / "m",
-        "log_quadtree_moments",
-        arrays,
-        {"node_count": count},
-        count,
-        list(moments),
+    _upward(
+        "log_moments_upward", system, nodes, moments, _binomial_table(2 * ORDER + 1)
     )
-    for name, result in zip(moments, results):
+    for name, result in moments.items():
         np.testing.assert_allclose(
             result, expected[name], rtol=1e-12, atol=1e-13, err_msg=name
         )

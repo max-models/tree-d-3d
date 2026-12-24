@@ -32,11 +32,11 @@ KERNEL_PACKAGE = xp.kernels.KernelPackage("tree-d-3d")
 KERNEL_NAMES = (
     "quadtree_quadrants",
     "quadtree_scatter",
-    "quadtree_moments",
+    "quadtree_moments_upward",
     "evaluate_quadtree",
     "direct_sum",
     "pair_energy",
-    "log_quadtree_moments",
+    "log_moments_upward",
     "evaluate_log_quadtree",
     "direct_log_sum",
     "fmm_traverse",
@@ -46,15 +46,19 @@ KERNEL_NAMES = (
     "soften_pairs",
 )
 
-#: The kernels with a Metal version (all of them).
-METAL_KERNEL_NAMES = KERNEL_NAMES
+#: The kernels with a Metal version: the Metal one of the moments sums every cell directly.
+METAL_KERNEL_NAMES = (
+    *(name for name in KERNEL_NAMES if not name.endswith("_moments_upward")),
+    "quadtree_moments",
+    "log_quadtree_moments",
+)
 
-#: Kernels for the CPU only (Pyccel and NumPy versions): the GPU does their work otherwise.
+#: Kernels without a CUDA version (Pyccel and NumPy versions): the GPU does their work otherwise.
 HOST_KERNEL_NAMES = (
     "pair_csr",
     "fmm_m2l_host",
-    "log_moments_upward",
-    "quadtree_moments_upward",
+    "quadtree_moments",
+    "log_quadtree_moments",
     "evaluate_groups",
     "fmm_evaluate_host",
     "quadtree_build",

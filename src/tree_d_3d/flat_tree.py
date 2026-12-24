@@ -429,7 +429,7 @@ def _reference_rules() -> dict:
     },
     assumptions=(
         r"a square root cell; built level by level, breadth first, with a stable partition: the order inside a cell is the input order",
-        r"moments about the geometric cell centre $\mathbf c$, summed directly from each node's particles (no M2M); $\mathsf S$ is raw, not traceless",
+        r"moments about the geometric cell centre $\mathbf c$, the leaves' from their particles, the other cells' from their children (M2M; with MPI on the CPU every cell sums its particles); $\mathsf S$ is raw, not traceless",
         r"cells with $\sum_j |q_j| = 0$ are skipped by the walks; a particle on a dividing line goes left or up",
     ),
     symbolic=_moment_rules,
@@ -660,15 +660,34 @@ class FlatQuadtree:
             _CACHE[key] = _binomial_table(2 * self.order + 1)
         return _CACHE[key]
 
+    def _upward(self, kernel, *arrays) -> None:
+        """Run a moments kernel from the leaves up: on the GPU, one launch per level."""
+        levels = np.asarray(self.levels, dtype=np.int64)
+        common = (self.node_center, self.node_start, self.node_end, self.node_child)
+        particles = (self.pos, self.charge, self.perm)
+        if isinstance(self.pos, np.ndarray):
+            kernel(*particles, levels, *common, *arrays)
+            return
+        bounds = self._xp.asarray(levels)
+        for depth in range(len(levels) - 2, -1, -1):
+            kernel(
+                *particles,
+                bounds[depth : depth + 2],
+                *common,
+                *arrays,
+                n_threads=int(levels[depth + 1] - levels[depth]),
+            )
+
     def _moments(self) -> None:
         """The cells' charges and multipole moments from ``self.charge``.
 
-        Each cell sums its own particles, so with ``comm`` every rank sums its run
-        of cells (`_moment_share`) and the ranks gather the others'.
+        One upward pass: the leaves sum their particles, the other cells shift their
+        children's moments. On the CPU with ``comm``, each cell sums its own particles,
+        so every rank sums its run of cells (`_moment_share`) and the ranks gather the
+        others'.
         """
         count = self.node_count
         kernel = self.kernel
-        share = self._moment_share()
         with sp.region("tree_d_3d.flat_tree.moments", tags=_PROFILE_TAGS):
             self.node_q = self._xp.empty(count)
             self.node_qabs = self._xp.empty(count)
@@ -677,28 +696,17 @@ class FlatQuadtree:
             self._stack = self._xp.empty(
                 3 * int(self.node_depth.max()) + 8, dtype=np.int64
             )
-            # on the CPU of one process: one upward pass (leaves, then M2M)
-            upward = isinstance(self.pos, np.ndarray) and not collectives.is_parallel(
-                self.comm
+            upward = not (
+                isinstance(self.pos, np.ndarray) and collectives.is_parallel(self.comm)
             )
-            levels = np.asarray(self.levels, dtype=np.int64)
+            share = slice(0, 0) if upward else self._moment_share()
             if kernel == "log":
                 self.moment_re = self._xp.empty((count, self.order + 1))
                 self.moment_im = self._xp.empty((count, self.order + 1))
                 outputs = (self.node_qabs, self.moment_re, self.moment_im)
                 if upward:
-                    self._kernels.log_moments_upward(
-                        self.pos,
-                        self.charge,
-                        self.perm,
-                        levels,
-                        self.node_center,
-                        self.node_start,
-                        self.node_end,
-                        self.node_child,
-                        self._binomial(),
-                        *outputs,
-                    )
+                    binomial = self._xp.asarray(self._binomial())
+                    self._upward(self._kernels.log_moments_upward, binomial, *outputs)
                 elif share.stop > share.start:
                     self._kernels.log_quadtree_moments(
                         self.pos,
@@ -711,24 +719,15 @@ class FlatQuadtree:
                         *(out[share] for out in outputs),
                         n_threads=share.stop - share.start,
                     )
-                self._gather_moments(share, outputs)
+                if not upward:
+                    self._gather_moments(share, outputs)
                 self.node_q[:] = self.moment_re[:, 0]
                 self.node_p[:, 0] = self.moment_re[:, 1]
                 self.node_p[:, 1] = self.moment_im[:, 1]
                 return
             outputs = (self.node_q, self.node_qabs, self.node_p, self.node_s)
             if upward:
-                self._kernels.quadtree_moments_upward(
-                    self.pos,
-                    self.charge,
-                    self.perm,
-                    levels,
-                    self.node_center,
-                    self.node_start,
-                    self.node_end,
-                    self.node_child,
-                    *outputs,
-                )
+                self._upward(self._kernels.quadtree_moments_upward, *outputs)
             elif share.stop > share.start:
                 self._kernels.quadtree_moments(
                     self.pos,
@@ -741,7 +740,8 @@ class FlatQuadtree:
                     *(out[share] for out in outputs),
                     n_threads=share.stop - share.start,
                 )
-            self._gather_moments(share, outputs)
+            if not upward:
+                self._gather_moments(share, outputs)
 
     def __init__(
         self,
