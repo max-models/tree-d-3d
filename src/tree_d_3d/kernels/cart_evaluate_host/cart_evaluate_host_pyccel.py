@@ -30,6 +30,7 @@ def cart_evaluate_host(
     pairs: "int64[:,:]",
     count: int,
     softening: float,
+    with_potential: int,
     phi: "float[:]",
     field: "float[:,:]",
     status: "int64[:]",
@@ -37,13 +38,15 @@ def cart_evaluate_host(
     """Far field from the leaves' local expansions plus the exact mutual near field.
 
     The particles are in tree order (``spos``, ``scharge``), and ``phi`` and ``field``
-    (zero on entry) are filled in that order. The near field is the softened Coulomb
+    are filled in that order. The near field is the softened Coulomb
     kernel over the leaf pairs ``pairs[:count]`` (a leaf with itself once); every
-    particle is a target and self-interaction is excluded. ``status[0]`` becomes 1 +
-    the tree slot of a particle that met an unsoftened coincident charge.
+    particle is a target and self-interaction is excluded. With ``with_potential`` 0
+    only ``field`` is meant. ``status[0]`` becomes 1 + the tree slot of a particle that met an unsoftened coincident charge.
     """
     n_coef = local.shape[1]
     eps2 = softening * softening
+    phi[:] = 0.0
+    field[:, :] = 0.0
     # fmt: off
     #$ omp parallel for firstprivate(mono) private(k, i, w, gx, gy, mono_ptr) schedule(dynamic, 16)
     # fmt: on
@@ -99,8 +102,9 @@ def cart_evaluate_host(
                     continue
                 inv_r = 1.0 / sqrt(r2)
                 inv_r3 = inv_r * inv_r * inv_r
-                pi += qj * inv_r
-                phi[kb] += qi * inv_r
+                if with_potential != 0:
+                    pi += qj * inv_r
+                    phi[kb] += qi * inv_r
                 fxi += qj * inv_r3 * dx
                 fyi += qj * inv_r3 * dy
                 field[0, kb] -= qi * inv_r3 * dx

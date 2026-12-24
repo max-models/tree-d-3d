@@ -505,8 +505,9 @@ class FlatQuadtree:
         new_sorted_pos = np.empty((2, n + 1))
         sizes = np.zeros(3, dtype=np.int64)
         while True:
-            sorted_pos = np.zeros((2, n + 1))
+            sorted_pos = np.empty((2, n + 1))
             sorted_pos[:, :n] = self.pos
+            sorted_pos[:, n] = 0.0
             self.node_center = np.empty((capacity, 2))
             self.node_half = np.empty(capacity)
             self.node_start = np.empty(capacity, dtype=np.int64)
@@ -676,14 +677,29 @@ class FlatQuadtree:
             _CACHE[key] = _binomial_table(2 * self.order + 1)
         return _CACHE[key]
 
+    def _sorted_sources(self):
+        """The sources' positions and charges in tree order (``perm``), kept until they change."""
+        if self._sorted is None:
+            spos = getattr(self, "_sorted_pos", None)
+            if spos is None:
+                # one spare column: Pyccel takes a (2, 1) array for a Fortran-ordered one
+                n = self.pos.shape[1]
+                spos = np.zeros((2, n + 1))
+                spos[:, :n] = self.pos[:, self.perm]
+            scharge = np.empty(len(self.charge))
+            self._kernels.to_tree_order(self.perm, self.charge, scharge)
+            self._sorted = (spos, scharge)
+        return self._sorted
+
     def _upward(self, kernel, *arrays) -> None:
         """Run a moments kernel from the leaves up: on the GPU, one launch per level."""
         levels = np.asarray(self.levels, dtype=np.int64)
         common = (self.node_center, self.node_start, self.node_end, self.node_child)
-        particles = (self.pos, self.charge, self.perm)
         if isinstance(self.pos, np.ndarray):
-            kernel(*particles, levels, *common, *arrays)
+            slots = np.arange(self.pos.shape[1], dtype=np.int64)
+            kernel(*self._sorted_sources(), slots, levels, *common, *arrays)
             return
+        particles = (self.pos, self.charge, self.perm)
         bounds = self._xp.asarray(levels)
         for depth in range(len(levels) - 2, -1, -1):
             kernel(
@@ -810,12 +826,15 @@ class FlatQuadtree:
         n = self.pos.shape[1]
         if len(self.charge) != n:
             raise ValueError("positions and charges must have the same length")
-        if not bool(self._xp.all(self._xp.isfinite(self.pos))):
+        # the extremes tell NaN and infinity too
+        lo = _host(self.pos.min(axis=1)).tolist() if n else [0.0, 0.0]
+        hi = _host(self.pos.max(axis=1)).tolist() if n else [0.0, 0.0]
+        if not np.all(np.isfinite((lo, hi))):
             raise ValueError("Particle position must be finite")
-        lo = [[root_quad.xmid - root_quad.half], [root_quad.ymid - root_quad.half]]
-        hi = [[root_quad.xmid + root_quad.half], [root_quad.ymid + root_quad.half]]
-        lo, hi = self._xp.asarray(lo), self._xp.asarray(hi)
-        if bool(self._xp.any(self.pos < lo)) or bool(self._xp.any(self.pos > hi)):
+        centre, half = (root_quad.xmid, root_quad.ymid), root_quad.half
+        if n and any(
+            low < c - half or high > c + half for low, high, c in zip(lo, hi, centre)
+        ):
             raise ValueError("Particle lies outside tree bounds")
         self.leaf_capacity = int(leaf_capacity)
         self.max_depth = int(max_depth)
@@ -852,12 +871,9 @@ class FlatQuadtree:
             self._traversals[key] = (rows, partners)
         return self._traversals[key]
 
-    def _m2l_square(self, theta: float, rows, partners, share: slice, local) -> None:
-        """The M2L by matrices optimal on square cells (`tree_d_3d._square`).
-
-        The classes of the partners and their matrices are kept with the lists.
-        """
-        key = ("m2l_square", theta, share.start, share.stop)
+    def _m2l_classes(self, theta: float, rows, partners, share: slice):
+        """The class of every M2L partner and the classes (``m2l_classes``), kept."""
+        key = ("m2l_classes", theta, share.start, share.stop)
         if key not in self._traversals:
             size = 1024
             while True:
@@ -879,26 +895,34 @@ class FlatQuadtree:
                 if not counts[1]:
                     break
                 size *= 4
-            found = _square.tables(classes[: counts[0]], self.order, theta)
-            self._traversals[key] = (edge_class, *found)
-        edge_class, table_re, table_im = self._traversals[key]
+            self._traversals[key] = (edge_class, classes[: counts[0]].copy())
+        return self._traversals[key]
+
+    def _m2l_square(self, theta: float, rows, partners, share: slice, local) -> None:
+        """The M2L by matrices optimal on square cells (`tree_d_3d._square`).
+
+        The classes of the partners and their matrices are kept with the lists.
+        """
+        key = ("m2l_square", theta, share.start, share.stop)
+        if key not in self._traversals:
+            edge_class, classes = self._m2l_classes(theta, rows, partners, share)
+            kinds, image = _square.images(classes)
+            found = _square.tables(kinds, self.order, theta)
+            self._traversals[key] = (edge_class, image, *found)
+        edge_class, image, table_re, table_im = self._traversals[key]
         radius = np.sqrt(2.0) * self.node_half
-        scale = radius[:, None] ** np.arange(self.order + 1)
-        scaled_re, scaled_im = np.zeros_like(scale), np.zeros_like(scale)
         self._kernels.fmm_m2l_table_host(
             rows,
             partners,
             edge_class,
+            image,
             table_re,
             table_im,
-            np.log(radius),
-            self.moment_re / scale,
-            self.moment_im / scale,
-            scaled_re,
-            scaled_im,
+            radius,
+            self.moment_re,
+            self.moment_im,
+            *local,
         )
-        local[0][...] += scaled_re / scale
-        local[1][...] += scaled_im / scale
 
     def _fmm_shares(self, theta: float) -> tuple[slice, slice, slice]:
         """This rank's M2L pairs, leaves (for L2P) and P2P pairs, each an even share."""
@@ -948,18 +972,6 @@ class FlatQuadtree:
         """Views of every node that holds at least one particle."""
         occupied = _host(self._xp.flatnonzero(self.node_end > self.node_start))
         return [FlatNode(self, int(i)) for i in occupied]
-
-    def _sorted_sources(self):
-        """The sources' positions and charges in tree order (``perm``), kept until they change."""
-        if self._sorted is None:
-            spos = getattr(self, "_sorted_pos", None)
-            if spos is None:
-                # one spare column: Pyccel takes a (2, 1) array for a Fortran-ordered one
-                n = self.pos.shape[1]
-                spos = np.zeros((2, n + 1))
-                spos[:, :n] = self.pos[:, self.perm]
-            self._sorted = (spos, np.ascontiguousarray(self.charge[self.perm]))
-        return self._sorted
 
     def _target_order(self, targets: np.ndarray) -> np.ndarray:
         """An order of the targets in which consecutive ones are close.
@@ -1395,6 +1407,10 @@ class FlatQuadtree:
         restarting with larger buffers if one overflows.
         """
         x = self._xp
+        # Cells of one size, corner to corner, can lie at exactly `theta`; rounding must not
+        # decide. They count as separated only with the translations for squares, whose error
+        # there is below that of the closest cells of two sizes.
+        theta *= 1 + 1e-12 if self.square and self.order >= 3 else 1 - 1e-12
         capacity = np.array([16, 16, 10]) * self.node_count + 64
         while True:
             m2l = x.empty((capacity[0], 2), dtype=np.int64)
@@ -1430,7 +1446,7 @@ class FlatQuadtree:
                 return m2l, p2p, sizes
             capacity = np.maximum(2 * capacity, sizes[:3])
 
-    def _coulomb_fmm(self, theta, softening, phi, field):
+    def _coulomb_fmm(self, theta, softening, potential, phi, field):
         """`fmm` for ``kernel="coulomb"``: Cartesian expansions, on the CPU."""
         if not isinstance(self.pos, np.ndarray):
             raise NotImplementedError("the Coulomb FMM runs on the CPU (NumPy arrays)")
@@ -1440,14 +1456,17 @@ class FlatQuadtree:
             self._traversals[theta] = self._traverse(theta)
         m2l, p2p, sizes = self._traversals[theta]
         tables = _cartesian.tables(self.order)
-        local = np.zeros((self.node_count, _cartesian.size(self.order)))
+        shape = (self.node_count, _cartesian.size(self.order))
+        local = np.empty(shape) if sizes[0] else np.zeros(shape)
         if sizes[0]:
-            rows, partners = self._m2l_rows(theta, m2l, slice(0, int(sizes[0])))
-            k.cart_m2l_host(
+            share = slice(0, int(sizes[0]))
+            rows, partners = self._m2l_rows(theta, m2l, share)
+            k.cart_m2l_table_host(
                 rows,
                 partners,
-                self.node_center,
-                self.node_center,
+                *self._m2l_classes(theta, rows, partners, share),
+                self.node_depth,
+                float(self.node_half[0]),
                 self._cartesian_moments(),
                 softening,
                 tables["ex"],
@@ -1468,8 +1487,8 @@ class FlatQuadtree:
             local,
         )
         spos, scharge = self._sorted_sources()
-        phi_sorted = np.zeros(n)
-        field_sorted = np.zeros((2, n + 1))
+        phi_sorted = np.empty(n)
+        field_sorted = np.empty((2, n + 1))
         status = np.zeros(1, dtype=np.int64)
         k.cart_evaluate_host(
             spos,
@@ -1488,6 +1507,7 @@ class FlatQuadtree:
             p2p,
             int(sizes[1]),
             softening,
+            1 if potential else 0,
             phi_sorted,
             field_sorted,
             status,
@@ -1495,8 +1515,10 @@ class FlatQuadtree:
         if int(status[0]):
             status[0] = self.perm[int(status[0]) - 1] + 1
         _check(status)
-        phi[self.perm] = phi_sorted
-        field[:, self.perm] = field_sorted[:, :n]
+        if potential:
+            k.from_tree_order(self.perm, phi_sorted, phi)
+        for axis in range(2):
+            k.from_tree_order(self.perm, field_sorted[axis], field[axis])
         self.fmm_pairs = (int(sizes[0]), int(sizes[1]))
         return phi, field
 
@@ -1534,7 +1556,11 @@ class FlatQuadtree:
     )
     @sp.profile("tree_d_3d.flat_tree.fmm", tags=_PROFILE_TAGS)
     def fmm(
-        self, *, theta: float = 0.5, softening: float = 0.0, potential: bool = True
+        self,
+        *,
+        theta: float = 0.5,
+        softening: float = 0.0,
+        potential: bool = True,
     ):
         """Potential and field at every source, by the FMM.
 
@@ -1551,7 +1577,8 @@ class FlatQuadtree:
         excluding each particle's own charge; for line charges softening applies to
         the exact near field only.
         ``potential=False`` skips the potential (returned as zeros), which saves
-        a logarithm per near-field pair of line charges when only forces are needed.
+        a logarithm per near-field pair of line charges, and a little work for point
+        charges, when only forces are needed.
         `fmm_at` is the same at points other than the sources.
         """
         theta = _finite("theta", theta, minimum=0)
@@ -1559,12 +1586,15 @@ class FlatQuadtree:
             raise ValueError("FMM theta must lie in (0, 1)")
         softening = _finite("softening", softening, minimum=0)
         n = self.pos.shape[1]
+        host = isinstance(self.pos, np.ndarray)
+        serial = not collectives.is_parallel(self.comm)
         phi = self._xp.zeros(n)
-        field = self._xp.zeros((2, n))
+        # the serial CPU kernels fill the field, the others add to it
+        field = (np.empty if host and serial else self._xp.zeros)((2, n))
         if not n:
             return phi, field
         if self.kernel != "log":
-            return self._coulomb_fmm(theta, softening, phi, field)
+            return self._coulomb_fmm(theta, softening, potential, phi, field)
         k = self._kernels
         count = self.node_count
         # the interaction lists depend on the cells only: kept for set_charges
@@ -1572,7 +1602,7 @@ class FlatQuadtree:
             self._traversals[theta] = self._traverse(theta)
         m2l, p2p, sizes = self._traversals[theta]
         order = self.order
-        binomial = self._xp.asarray(_binomial_table(2 * order + 1))
+        binomial = self._xp.asarray(self._binomial())
         local_re = self._xp.zeros((count, order + 1))
         local_im = self._xp.zeros((count, order + 1))
         scratch_re = self._xp.empty(2 * order + 2)
@@ -1580,7 +1610,6 @@ class FlatQuadtree:
         # each rank takes a share of the M2L pairs, the leaves and the P2P pairs; the
         # expansions and fields are sums, completed by an allreduce
         m2l_share, leaf_share, p2p_share = self._fmm_shares(theta)
-        host = isinstance(self.pos, np.ndarray)
         if host and m2l_share.stop > m2l_share.start:
             rows, partners = self._m2l_rows(theta, m2l, m2l_share)
             if self.square:
@@ -1629,10 +1658,10 @@ class FlatQuadtree:
                 n_threads=int(hi - lo),
             )
         status = self._xp.zeros(1, dtype=np.int64)
-        if host and not collectives.is_parallel(self.comm):
+        if host and serial:
             spos, scharge = self._sorted_sources()
-            phi_sorted = np.zeros(n)
-            field_sorted = np.zeros((2, n + 1))
+            phi_sorted = np.empty(n)
+            field_sorted = np.empty((2, n + 1))
             k.fmm_evaluate_host(
                 spos,
                 scharge,
@@ -1653,9 +1682,11 @@ class FlatQuadtree:
             )
             if int(status[0]):
                 status[0] = self.perm[int(status[0]) - 1] + 1
-            phi[self.perm] = phi_sorted
-            field[:, self.perm] = field_sorted[:, :n]
-        elif not collectives.is_parallel(self.comm):
+            if potential:
+                k.from_tree_order(self.perm, phi_sorted, phi)
+            for axis in range(2):
+                k.from_tree_order(self.perm, field_sorted[axis], field[axis])
+        elif serial:
             k.fmm_evaluate(
                 self.pos,
                 self.charge,

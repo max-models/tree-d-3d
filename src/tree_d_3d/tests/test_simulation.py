@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import cunumpy as xp
 import numpy as np
 import pytest
 
@@ -9,7 +10,7 @@ from tree_d_3d.bodies import ChargedBody
 from tree_d_3d.flat_tree import FlatQuadtree
 from tree_d_3d.quad import Quad
 from tree_d_3d.reference import ReferenceQuadtree
-from tree_d_3d.simulation import ElectrostaticSimulation
+from tree_d_3d.simulation import FMM_THETA_ORDER, ElectrostaticSimulation
 
 
 class TestChargedBody:
@@ -153,7 +154,7 @@ class TestElectrostaticSimulation:
     def test_init(self):
         sim = self._make_sim()
         assert len(sim.bodies) == 2
-        assert sim.theta == pytest.approx(0.5)
+        assert (sim.theta, sim.order) == (0.71, 8)  # FMM_THETA_ORDER
         assert sim.B_z == pytest.approx(0.0)
 
     def test_total_charge(self):
@@ -273,3 +274,77 @@ class TestElectrostaticSimulation:
             expected = amplitude * np.cos(omega * sim.current_time)
             assert abs(electron.pos[0] - expected) < 1e-4 * amplitude
         assert np.array_equal(ion.pos, [0, 0])
+
+
+def _cloud_simulation(n=3000, seed=0, **options):
+    rng = np.random.default_rng(seed)
+    pos = np.clip(rng.normal(0.0, 0.2, (2, n)), -0.99, 0.99)
+    vel = rng.normal(0.0, 0.1, (2, n))
+    bodies = [
+        ChargedBody(*pos[:, i], *vel[:, i], mass=1.0 + i % 3, charge=(-1.0) ** i)
+        for i in range(n)
+    ]
+    options = {"k_e": 1.0 / n, "softening": 1e-3, "dt": 1e-3, **options}
+    return ElectrostaticSimulation(bodies, Quad(0.0, 0.0, 1.0), **options)
+
+
+@pytest.mark.parametrize("kernel", ["log", "coulomb"])
+@pytest.mark.parametrize("softening", [0.0, 1e-3])
+def test_default_theta_and_order_of_the_cpu_fmm(kernel, softening):
+    """At least as accurate as theta 0.5 with its order and leaves of 32.
+
+    The far field of line charges is unsoftened, so the size of the near field counts too.
+    """
+    options = {"kernel": kernel, "softening": softening}
+    default = _cloud_simulation(method="fmm", **options)
+    assert (default.theta, default.order) == FMM_THETA_ORDER[kernel]
+    usual = _cloud_simulation(method="fmm", theta=0.5, leaf_capacity=32, **options)
+    assert usual.order == (18 if kernel == "log" else 4)
+    exact = _cloud_simulation(method="direct", **options)
+    for sim in (default, usual, exact):
+        sim.compute_fields()
+    error, usual_error = (
+        np.linalg.norm(sim._electric - exact._electric) for sim in (default, usual)
+    )
+    assert 0 < error <= usual_error < 1e-3 * np.linalg.norm(exact._electric)
+
+
+def test_theta_or_order_alone_keep_the_usual_other_one():
+    assert _cloud_simulation(n=2, order=6).theta == 0.5
+    assert _cloud_simulation(n=2, theta=0.3).order == 4
+    assert _cloud_simulation(n=2, method="tree").theta == 0.5
+    symmetric = _cloud_simulation(n=2, kernel="log", symmetric=True)
+    assert (symmetric.theta, symmetric.order) == (0.5, 18)
+
+
+@pytest.mark.parametrize("kernel", ["log", "coulomb"])
+def test_potential_that_a_step_skipped(kernel):
+    """Steps leave out a potential that nobody read; reading it gives the right one."""
+    sim = _cloud_simulation(kernel=kernel, method="fmm")
+    other = _cloud_simulation(kernel=kernel, method="fmm")
+    for _ in range(3):
+        sim.step()
+        other.step()
+        other.get_potential_energy()
+    energy = sim.get_potential_energy()
+    np.testing.assert_allclose(energy, other.get_potential_energy(), rtol=1e-12)
+    np.testing.assert_allclose(energy, sim.get_potential_energy(exact=True), rtol=1e-5)
+    np.testing.assert_allclose(sim.positions, other.positions, rtol=0, atol=1e-13)
+
+
+@pytest.mark.parametrize("B_z", [0.0, 3.0])
+def test_step_kernels_agree(B_z):
+    """The compiled kicks and drift and the NumPy ones, with some particles fixed."""
+    found = []
+    for version in ("pyccel", "numpy"):
+        with xp.kernels.use_host_kernel_implementation(version):
+            sim = _cloud_simulation(n=600, B_z=B_z, method="direct")
+            for body in sim.bodies[::5]:
+                body.fixed = True
+            start = sim.positions.copy()
+            for _ in range(3):
+                sim.step()
+            np.testing.assert_array_equal(sim.positions[:, ::5], start[:, ::5])
+            found.append((sim.positions.copy(), sim.velocities.copy()))
+    for compiled, numpy in zip(*found):
+        np.testing.assert_allclose(compiled, numpy, rtol=0, atol=1e-13)

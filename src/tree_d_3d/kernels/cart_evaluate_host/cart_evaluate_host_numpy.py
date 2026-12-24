@@ -34,6 +34,7 @@ def cart_evaluate_host(
     pairs,
     count,
     softening,
+    with_potential,
     phi,
     field,
     status,
@@ -44,6 +45,8 @@ def cart_evaluate_host(
     """
     eps2 = softening * softening
     n = len(phi)
+    phi[:] = 0.0
+    field[:] = 0.0
     nf = field.shape[1]  # Pyccel's layout may keep a spare column
     leaf, k = leaf_particles(node_count, node_start, node_end, node_child)
     mono = monomials(
@@ -72,7 +75,8 @@ def cart_evaluate_host(
             dx, dy, r2 = dx[keep], dy[keep], r2[keep]
         inv_r = 1.0 / np.sqrt(r2)
         inv_r3 = inv_r * inv_r * inv_r
-        phi += np.bincount(ka, qj * inv_r, n) + np.bincount(kb, qi * inv_r, n)
+        if with_potential != 0:
+            phi += np.bincount(ka, qj * inv_r, n) + np.bincount(kb, qi * inv_r, n)
         fx, fy = inv_r3 * dx, inv_r3 * dy
         field[0] += np.bincount(ka, qj * fx, nf) - np.bincount(kb, qi * fx, nf)
         field[1] += np.bincount(ka, qj * fy, nf) - np.bincount(kb, qi * fy, nf)

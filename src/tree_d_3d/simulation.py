@@ -31,6 +31,14 @@ DIRECT_THRESHOLD: int = 1000
 _METHODS = ("auto", "tree", "direct", "fmm")
 _PRECISIONS = ("float32", "float64")
 
+#: Particles per leaf of the FMM's tree on the CPU, the fastest for uniform and clustered
+#: particles.
+FMM_LEAF_CAPACITY = {"log": 96, "coulomb": 96}
+#: ``(theta, order)`` of the FMM on the CPU. The translations are cheap next to the near
+#: field, so more terms and fewer near cells take less time than ``theta = 0.5`` with order
+#: 18 (log) or 4 (coulomb), and are at least as accurate.
+FMM_THETA_ORDER = {"log": (0.71, 28), "coulomb": (0.71, 8)}
+
 # name -> (axis, sign): a particle is beyond the wall when
 # sign * (coordinate - wall) > 0.
 _WALLS = {"x_min": (0, -1), "x_max": (0, 1), "y_min": (1, -1), "y_max": (1, 1)}
@@ -284,10 +292,12 @@ class ElectrostaticSimulation:
     not the forces. ``method="fmm"`` is the O(N) fast multipole method of
     `FlatQuadtree.fmm`, which ``"auto"`` selects above ``direct_threshold``
     for ``theta < 1`` (for point charges in one process only, and on the GPU
-    in float32 only: otherwise it walks the tree). ``order`` is the expansion order: complex terms for line charges
-    (default 18), the total degree of the Cartesian terms for point charges
-    (default `tree_d_3d.flat_tree.COULOMB_ORDER`); ``leaf_capacity`` defaults
-    to 32 for the FMM and 8 otherwise.
+    in float32 only: otherwise it walks the tree). ``order`` is the expansion order: complex
+    terms for line charges, the total degree of the Cartesian terms for point charges. With
+    neither ``theta`` nor ``order`` given, the FMM on the CPU takes both from
+    `FMM_THETA_ORDER`; otherwise ``theta`` defaults to 0.5 and ``order`` to
+    18 (log) or `tree_d_3d.flat_tree.COULOMB_ORDER`.
+    ``leaf_capacity`` defaults to `FMM_LEAF_CAPACITY` for the FMM and 8 otherwise.
 
     Finite-theta forces are not pairwise symmetric: check energy and momentum
     convergence.
@@ -390,6 +400,8 @@ class ElectrostaticSimulation:
         self._electric = np.zeros((2, n))
         self._potential = np.zeros(n)
         self._potential_done = False
+        # whether the potential was asked for since the last step: then the next one has it
+        self._potential_read = False
         self._field_state = None
         self._sources = None
         self._fixed_fields_done = False
@@ -520,7 +532,7 @@ class ElectrostaticSimulation:
         self,
         bodies: Sequence[ChargedBody],
         bounds: Quad,
-        theta: float = 0.5,
+        theta: float | None = None,
         k_e: float = K_E,
         softening: float = 0.0,
         dt: float = 1e-12,
@@ -562,6 +574,16 @@ class ElectrostaticSimulation:
         )
         if method not in _METHODS:
             raise ValueError(f"method must be one of {_METHODS}")
+        if theta is None:
+            theta = 0.5
+            if (
+                order is None
+                and method in ("auto", "fmm")
+                and not symmetric
+                and xp.get_backend() == "numpy"
+                and (kernel == "log" or not collectives.is_parallel(comm))
+            ):
+                theta, order = FMM_THETA_ORDER[kernel]
         if method == "fmm" and not 0 < theta < 1:
             raise ValueError("method='fmm' needs 0 < theta < 1")
         self.kernel = kernel
@@ -819,11 +841,17 @@ class ElectrostaticSimulation:
 
     def _final_kick(self) -> None:
         """The second electric half-kick, and the total forces, on the host."""
-        vel = self._velocities
-        mobile = ~self._fixed
-        inv_mass = 1 / self._masses[mobile]
-        vel[:, mobile] += 0.5 * self.dt * self._electric[:, mobile] * inv_mass
-        self._set_forces()
+        if self.num_particles:
+            _kernels().kick_forces(
+                *self._velocities,
+                *self._electric,
+                self._charges,
+                self._masses,
+                self._fixed,
+                self.B_z,
+                self.dt,
+                *self._forces,
+            )
 
     def _device_step(self) -> DeviceFMM | FlatQuadtree | None:
         """`step` with the particles on the GPU."""
@@ -880,6 +908,19 @@ class ElectrostaticSimulation:
             self.reference_radius,
         )
 
+    def _state_of_fields(self) -> tuple:
+        """What the fields of now belong to; the tree has copies of the particles."""
+        tree = self._tree
+        if (
+            isinstance(tree, FlatQuadtree)
+            and isinstance(tree.pos, np.ndarray)
+            and not collectives.is_parallel(self.comm)
+        ):
+            pos, charge = tree.pos, tree.charge
+        else:
+            pos, charge = self._positions.copy(), self._charges.copy()
+        return pos, charge, self._fixed.copy(), self._parameters()
+
     def _fields_current(self) -> bool:
         """Whether the cached fields still hold: on every rank, since all ranks' particles act."""
         state = self._field_state
@@ -918,7 +959,9 @@ class ElectrostaticSimulation:
         positions, charges, _ = sources
         leaf = self.leaf_capacity
         if leaf is None:
-            leaf = 32 if self._resolve_method(charges) == "fmm" else 8
+            leaf = 8
+            if self._resolve_method(charges) == "fmm":
+                leaf = FMM_LEAF_CAPACITY[self.kernel]
         return FlatQuadtree(
             positions,
             charges,
@@ -998,7 +1041,7 @@ class ElectrostaticSimulation:
         until they are asked for; they always act as sources. A later call
         with ``include_fixed=True`` fills them in from the same tree.
         ``potential=False`` may skip the potential where it costs extra (the
-        logarithms of the line-charge kernel's tree and FMM sums); a later call
+        FMM, and the logarithms of the line-charge kernel's tree sums); a later call
         with ``potential=True`` computes the fields again with it.
         Returns the tree used, or None for direct summation.
         """
@@ -1014,13 +1057,9 @@ class ElectrostaticSimulation:
                 )
             return self._tree
         self._leave_device()
-        # the potential costs a logarithm per near pair of the log kernel's tree sums
-        want_potential = potential or self.kernel != "log"
-        if (
-            want_potential
-            and not self._potential_done
-            and self._field_state is not None
-        ):
+        if potential:
+            self._potential_read = True
+        if potential and not self._potential_done and self._field_state is not None:
             self._field_state = None
         if self._fields_current():
             if include_fixed and not self._fixed_fields_done:
@@ -1030,14 +1069,15 @@ class ElectrostaticSimulation:
         self._sources = self._all_sources()
         self._expand_bounds(self._sources[0])
         n = self.num_particles
-        self._electric = np.zeros((2, n))
-        self._potential = np.zeros(n)
         self._tree = None
         method = self._resolve_method(self._sources[1])
-        self._potential_done = want_potential or method == "direct"
+        self._potential_done = (
+            potential
+            or method == "direct"
+            or (method == "tree" and self.kernel != "log")
+        )
         if method in ("tree", "fmm"):
             self._tree = self._make_tree(self._sources)
-        charged = self._charges != 0
         if method == "fmm":
             # The FMM yields every particle's field at once, fixed ones too; with
             # several ranks they share its work and each keeps its own particles.
@@ -1050,31 +1090,26 @@ class ElectrostaticSimulation:
                 )
                 own = slice(self._sources[2], self._sources[2] + n)
                 phi, field = _host(phi)[own], _host(field)[:, own]
-                everyone = np.arange(n)
                 if self._potential_done:
                     if self.kernel == "log":
-                        phi = phi + self._line_offset(everyone)
-                    self._potential[:] = self.k_e * phi
-                self._electric[:] = self.k_e * self._charges[None, :] * field
+                        phi = phi + self._line_offset(np.arange(n))
+                    phi = self.k_e * phi
+                self._potential = phi
+                field *= self.k_e * self._charges
+                self._electric = field
+            else:
+                self._electric, self._potential = np.zeros((2, n)), np.zeros(n)
             self._fixed_fields_done = True
-            self._field_state = (
-                self._positions.copy(),
-                self._charges.copy(),
-                self._fixed.copy(),
-                self._parameters(),
-            )
+            self._field_state = self._state_of_fields()
             return self._tree
+        self._electric, self._potential = np.zeros((2, n)), np.zeros(n)
+        charged = self._charges != 0
         mobile = charged & (include_fixed | ~self._fixed)
         self._evaluate_targets(np.flatnonzero(mobile))
         self._fixed_fields_done = bool(
             include_fixed or not np.any(charged & self._fixed)
         )
-        self._field_state = (
-            self._positions.copy(),
-            self._charges.copy(),
-            self._fixed.copy(),
-            self._parameters(),
-        )
+        self._field_state = self._state_of_fields()
         return self._tree
 
     @method(
@@ -1112,23 +1147,23 @@ class ElectrostaticSimulation:
         self.compute_fields(include_fixed=False, potential=False)
         if self._walls or self._objects:
             self._set_forces()  # an absorbed body keeps the force at the start of its step
-        mobile = ~self._fixed
-        inv_mass = 1 / self._masses[mobile]
-        vel = self._velocities
-        vel[:, mobile] += 0.5 * self.dt * self._electric[:, mobile] * inv_mass
-        angle = self._charges[mobile] / self._masses[mobile] * self.B_z * self.dt
-        c, s = np.cos(angle), np.sin(angle)
-        # Stable integral of the rotation, including the B=0 limit.
-        a = np.sinc(angle / np.pi)
-        b = 0.5 * angle * np.sinc(angle / (2 * np.pi)) ** 2
-        vx, vy = vel[0, mobile], vel[1, mobile]
         start = self._positions.copy() if self._objects else None
-        self._positions[:, mobile] += self.dt * np.stack(
-            (a * vx + b * vy, a * vy - b * vx)
-        )
-        vel[:, mobile] = np.stack((c * vx + s * vy, c * vy - s * vx))
+        if self.num_particles:
+            _kernels().kick_drift(
+                *self._positions,
+                *self._velocities,
+                *self._electric,
+                self._charges,
+                self._masses,
+                self._fixed,
+                self.B_z,
+                self.dt,
+            )
+            if not self._fixed.all():
+                self._field_state = None  # the particles have moved
         self._absorb(start)
-        tree = self.compute_fields(include_fixed=False, potential=False)
+        tree = self.compute_fields(include_fixed=False, potential=self._potential_read)
+        self._potential_read = False
         self._final_kick()
         self.current_time += self.dt
         self.iteration += 1
@@ -1157,9 +1192,10 @@ class ElectrostaticSimulation:
         By default this is ``0.5 * sum(q_i * phi_i)`` from the field
         evaluation used for the forces: exact when the fields are summed
         directly, and accurate to the tree error otherwise. It comes at no extra
-        cost, except for the line-charge kernel's tree and FMM sums, whose steps
-        skip the potential (its logarithms): there it costs one more field
-        evaluation per configuration.
+        cost where the steps sum the potential anyway. The FMM and the line-charge
+        kernel's tree sums skip it unless it was read since the step before: read after
+        every step it costs one more field evaluation the first time only, read now and
+        then one each time.
         ``exact=True`` sums all pairs, which costs O(N squared).
         """
         if self.k_e == 0:

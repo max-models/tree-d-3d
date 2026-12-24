@@ -121,15 +121,34 @@ def test_numpy_kernels_match_the_loops():
     np.testing.assert_array_equal(found[0][1], found[1][1])
     edge, classes = found[0]
     assert set(classes[:, 0]) > {0}  # cells of different size interact
-    table = _square.tables(classes, 6, 0.6)
+    kinds, image = _square.images(classes)
+    assert len(kinds) < len(classes) / 4 and set(image[:, 2]) == {0, 1}
+    table = _square.tables(kinds, 6, 0.6)
     results = []
     for translate in versions[1]:
         local = np.zeros((2, t.node_count, 7))
         moments = (t.moment_re, t.moment_im)
-        radius = np.log(t.node_half)
-        translate(rows, partners, edge, *table, radius, *moments, *local)
+        radius = np.sqrt(2.0) * t.node_half
+        translate(rows, partners, edge, image, *table, radius, *moments, *local)
         results.append(local)
     np.testing.assert_allclose(results[0], results[1], rtol=1e-11, atol=1e-11)
+
+
+def test_matrices_of_mirrored_and_turned_offsets():
+    classes = np.array(
+        [(d, x, y) for d in (-1, 0, 2) for x in range(-7, 8) for y in (-7, 6, 9)]
+    )
+    kinds, image = _square.images(classes)
+    offset = kinds[:, 1:]
+    assert np.all((offset[:, 0] >= offset[:, 1]) & (offset[:, 1] >= 0))
+    row, turn, flip = image.T
+    table = _square.tables(kinds, 9, 0.6)
+    found = (table[0] + 1j * table[1])[row]
+    found[flip == 1] = found[flip == 1].conj()
+    phase = np.array([1, -1j, -1, 1j])[turn[:, None] * np.arange(10) % 4]
+    found *= phase[:, :, None] * phase[:, None, :]
+    exact = _square.tables(classes, 9, 0.6)
+    np.testing.assert_allclose(found, exact[0] + 1j * exact[1], rtol=0, atol=1e-15)
 
 
 def test_more_classes_than_the_first_buffer(monkeypatch):

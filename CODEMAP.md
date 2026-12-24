@@ -89,8 +89,9 @@ rules/                 branch rule sets (JSON)
      pair lists, cached per `theta`. Log kernel: M2L (`fmm_m2l_host` on CPU via a CSR of
      partners from `pair_csr`, `fmm_m2l` on GPU), L2L (`fmm_downward` per level), L2P+P2P
      (`fmm_evaluate_host` / `fmm_evaluate`). Coulomb kernel: `_coulomb_fmm`, Cartesian
-     expansions (`_cartesian.tables`) with `cart_moments_upward`, `cart_m2l_host`,
-     `cart_downward`, `cart_evaluate_host`; CPU only.
+     expansions (`_cartesian.tables`) with `cart_moments_upward`, `cart_m2l_table_host`
+     (matrices by cell-pair class; `cart_m2l_host` in `fmm_at`), `cart_downward`,
+     `cart_evaluate_host`; CPU only.
    - `fmm_at(targets)`: a second tree over the targets, `_dual_lists` (kernel
      `dual_traverse`), then `log_targets_host` / `cart_targets_host`; CPU only.
    All return the raw potential `(M,)` and field `(2, M)` without `k_e`; `field_at` applies
@@ -99,7 +100,10 @@ rules/                 branch rule sets (JSON)
 **Kernels.** Each folder `kernels/<name>/` has `kernel = KERNEL_PACKAGE.from_folder(__name__)`
 (a `cunumpy.kernels.KernelPackage("tree-d-3d")`). Calling the kernel runs the CUDA version on
 CuPy arrays (compiled with NVRTC, includes `barnes_hut.cuh`) and the Pyccel version on NumPy
-arrays, compiled on first use and cached; without Pyccel (Pyodide) the `_numpy.py` version.
+arrays, compiled on first use and cached; where there is a `_c.c` it runs instead (compiled
+with `-march=native`; `host.h` has the vectors and the reciprocal roots, `near.h` the near
+field that takes every pair once, `cartesian.h` the Coulomb expansions of a leaf), and
+`kernels/tests/test_c_kernels.py` compares it with the Pyccel one call by call; without Pyccel (Pyodide) the `_numpy.py` version.
 `_kernels(compiled)` in `kernels/__init__.py` returns them as a namespace; `compiled=False`
 gives the plain-Python reference versions (tests). `KERNEL_NAMES` have a CUDA
 version, `HOST_KERNEL_NAMES` have none, and `METAL_KERNEL_NAMES` have a Metal one. Kernels report failures in a
@@ -117,7 +121,8 @@ half kick, exact cyclotron drift, `_absorb` (walls by `_absorbers`, objects by
 kick. On the GPU `_device_step` does the same with `_device_absorb`; absorbed bodies leave
 `sim.bodies` when it is next read (`_bind_bodies`). `compute_fields` caches the fields while positions, charges and parameters are
 unchanged; `_resolve_method` picks direct (small N or theta 0), FMM or tree; `_make_tree`
-builds the `FlatQuadtree` (leaf 32 for FMM, 8 for the walk).
+builds the `FlatQuadtree` (`FMM_LEAF_CAPACITY` for the FMM, 8 for the walk). A step leaves out
+the potential of the FMM unless it was read since the last one (`_potential_read`).
 
 **Electrodes.** `BoundaryIntegralElectrodes(conductors)` builds panels (midpoints, lengths,
 Gauss nodes), drops shared edges of touching conductors (`_drop_shared_edges`), then either
@@ -219,7 +224,9 @@ order, assumptions, a symbolic check in `_*_rules` and a convergence problem in 
   multiply by `k_e` (default SI `K_E`). Log kernel: potential `-2 q ln r`, field
   `2 q d / r**2` per unit charge, defined up to `reference_radius`.
 - Default orders differ: `FlatQuadtree` uses `LOG_ORDER = 12` for the log kernel,
-  `ElectrostaticSimulation` 18; Coulomb FMM `COULOMB_ORDER = 4` (total degree).
+  `ElectrostaticSimulation` 18; Coulomb FMM `COULOMB_ORDER = 4` (total degree). With neither
+  `theta` nor `order` given, the simulation takes both from `FMM_THETA_ORDER` for the FMM on the
+  CPU (not with `symmetric`).
 - Several CPU buffers have one spare column (`(2, n + 1)`) because Pyccel takes a `(2, 1)`
   array for a Fortran-ordered one; Pyccel also rejects zero-length arrays, hence the
   special cases for empty trees and empty shares.
@@ -244,6 +251,6 @@ order, assumptions, a symbolic check in `_*_rules` and a convergence problem in 
 - Finite-theta walk forces are not pairwise symmetric; `symmetric=True` truncates the log
   FMM by total degree to make pair forces exactly antisymmetric.
 - `square` (the default of the log FMM on NumPy arrays) replaces the Taylor M2L matrix by tabulated ones
-  (`m2l_classes`, `fmm_m2l_table_host`, `_square.tables`); not with `symmetric`, not in `fmm_at`.
+  (`m2l_classes`, `fmm_m2l_table_host`, `_square.tables`, one per eight mirror images: `_square.images`); not with `symmetric`, not in `fmm_at`.
 - An array allocated inside an OpenMP loop of a Pyccel kernel needs its name *and*
   `<name>_ptr` in the private clauses (`kernels/tests/test_openmp_scratch.py`).
