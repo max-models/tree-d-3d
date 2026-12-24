@@ -23,7 +23,7 @@ def fmm_m2l_table_host(
     local_re,
     local_im,
 ):
-    """Add the multipoles of the partners of every cell: see ``fmm_m2l_table_host_pyccel``."""
+    """The local expansions from the partners of every cell: see ``fmm_m2l_table_host_pyccel``."""
     dst, edge = expand(row_start[:-1], row_start[1:])
     src = np.asarray(sources[edge], dtype=np.intp)
     kind = edge_class[edge]
@@ -38,5 +38,5 @@ def fmm_m2l_table_host(
         np.add.at(total, dst[part], moments[src[part]] @ table)
     np.add.at(total[:, 0], dst, moments[src, 0] * np.log(radius[dst]))
     total /= scale
-    local_re += total.real
-    local_im += total.imag
+    local_re[...] = total.real
+    local_im[...] = total.imag

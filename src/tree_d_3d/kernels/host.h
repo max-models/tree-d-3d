@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef __AVX512F__
+#ifdef __AVX__
 #include <immintrin.h>
 #endif
 
@@ -17,35 +17,48 @@ typedef double vec __attribute__((vector_size(64)));
 typedef double vec_u __attribute__((vector_size(64), aligned(8), may_alias));
 typedef int64_t veci __attribute__((vector_size(64)));
 
+typedef float vecf __attribute__((vector_size(64)));
+typedef float vecf_u __attribute__((vector_size(64), aligned(4), may_alias));
+typedef int32_t vecs __attribute__((vector_size(64)));
+typedef int32_t vecs_u __attribute__((vector_size(64), aligned(4), may_alias));
+
 static inline vec load(const double *p) { return *(const vec_u *)p; }
 static inline void store(double *p, vec v) { *(vec_u *)p = v; }
 static inline vec splat(double a) { return (vec){a, a, a, a, a, a, a, a}; }
 static inline double total(vec v) {
     return ((v[0] + v[4]) + (v[1] + v[5])) + ((v[2] + v[6]) + (v[3] + v[7]));
 }
+static inline vecf loadf(const float *p) { return *(const vecf_u *)p; }
+static inline vecs loadi(const int32_t *p) { return *(const vecs_u *)p; }
+static inline void storef(float *p, vecf v) { *(vecf_u *)p = v; }
+static inline vecf splatf(float a) { return (vecf){0} + a; }
 static inline int64_t round_up(int64_t n) { return (n + LANES - 1) / LANES * LANES; }
 
-/* 1 / x, and 0 where x is 0 (to round-off) */
-static inline vec inverse(vec x) {
+/* 1 / x to round-off; with `zeros`, 0 where x is 0 */
+static inline vec inverse(vec x, const int zeros) {
 #ifdef __AVX512F__
     const __m512d one = _mm512_set1_pd(1.0);
-    __mmask8 some = _mm512_cmp_pd_mask((__m512d)x, _mm512_setzero_pd(), _CMP_NEQ_OQ);
-    __m512d y = _mm512_maskz_rcp14_pd(some, (__m512d)x);
+    __m512d y = _mm512_rcp14_pd((__m512d)x);
+    if (zeros)
+        y = _mm512_maskz_mov_pd(
+            _mm512_cmp_pd_mask((__m512d)x, _mm512_setzero_pd(), _CMP_NEQ_OQ), y);
     y = _mm512_fmadd_pd(y, _mm512_fnmadd_pd((__m512d)x, y, one), y);
     y = _mm512_fmadd_pd(y, _mm512_fnmadd_pd((__m512d)x, y, one), y);
     return (vec)y;
 #else
-    veci some = x != 0.0;
-    return (vec)((veci)(1.0 / x) & some);
+    const vec y = 1.0 / x;
+    return zeros ? (vec)((veci)y & (x != 0.0)) : y;
 #endif
 }
 
-/* 1 / sqrt(x), and 0 where x is 0 (to round-off) */
-static inline vec inverse_sqrt(vec x) {
+/* 1 / sqrt(x) to round-off; with `zeros`, 0 where x is 0 */
+static inline vec inverse_sqrt(vec x, const int zeros) {
 #ifdef __AVX512F__
     const __m512d one = _mm512_set1_pd(1.0), half = _mm512_set1_pd(0.5);
-    __mmask8 some = _mm512_cmp_pd_mask((__m512d)x, _mm512_setzero_pd(), _CMP_NEQ_OQ);
-    __m512d y = _mm512_maskz_rsqrt14_pd(some, (__m512d)x);
+    __m512d y = _mm512_rsqrt14_pd((__m512d)x);
+    if (zeros)
+        y = _mm512_maskz_mov_pd(
+            _mm512_cmp_pd_mask((__m512d)x, _mm512_setzero_pd(), _CMP_NEQ_OQ), y);
     for (int step = 0; step < 2; step++) {
         __m512d e = _mm512_fnmadd_pd(_mm512_mul_pd((__m512d)x, y), y, one);
         y = _mm512_fmadd_pd(_mm512_mul_pd(y, half), e, y);
@@ -53,9 +66,41 @@ static inline vec inverse_sqrt(vec x) {
     return (vec)y;
 #else
     vec y;
-    for (int i = 0; i < LANES; i++) y[i] = 1.0 / sqrt(x[i]);
-    veci some = x != 0.0;
-    return (vec)((veci)y & some);
+#ifdef __AVX__
+    for (int i = 0; i < LANES; i += 4)
+        _mm256_storeu_pd((double *)&y + i, _mm256_sqrt_pd(_mm256_loadu_pd((double *)&x + i)));
+#else
+    for (int i = 0; i < LANES; i++) y[i] = sqrt(x[i]);
+#endif
+    y = 1.0 / y;
+    return zeros ? (vec)((veci)y & (x != 0.0)) : y;
+#endif
+}
+
+/* 1 / sqrt(x) for x > 0 in single precision */
+static inline vecf inverse_sqrtf(vecf x) {
+#ifdef __AVX512F__
+    const __m512 y = _mm512_rsqrt14_ps((__m512)x);
+    const __m512 e = _mm512_fnmadd_ps(_mm512_mul_ps((__m512)x, y), y, _mm512_set1_ps(1.0f));
+    return (vecf)_mm512_fmadd_ps(_mm512_mul_ps(y, _mm512_set1_ps(0.5f)), e, y);
+#else
+    vecf y;
+#ifdef __AVX__
+    for (int i = 0; i < 2 * LANES; i += 8)
+        _mm256_storeu_ps((float *)&y + i, _mm256_sqrt_ps(_mm256_loadu_ps((float *)&x + i)));
+#else
+    for (int i = 0; i < 2 * LANES; i++) y[i] = sqrtf(x[i]);
+#endif
+    return 1.0f / y;
+#endif
+}
+
+static inline vecf smaller(vecf a, vecf b) {
+#ifdef __AVX512F__
+    return (vecf)_mm512_min_ps((__m512)a, (__m512)b);
+#else
+    const vecs less = a < b;
+    return (vecf)(((vecs)a & less) | ((vecs)b & ~less));
 #endif
 }
 
@@ -78,6 +123,16 @@ static inline vec logarithm(vec x) {
     vec value = k * 6.93147180369123816490e-01 -
                 ((half - (s * (half + even + odd) + k * 1.90821492927058770002e-10)) - f);
     return (vec)((veci)value & some);
+}
+
+/* The splitting cells of `[lo, hi)`, into `parents`; their number. Their children follow each
+ * other in the next level, four by four. */
+static inline int64_t splitting(const int64_t *child, int64_t lo, int64_t hi,
+                                int64_t *parents) {
+    int64_t n = 0;
+    for (int64_t node = lo; node < hi; node++)
+        if (child[node] >= 0) parents[n++] = node;
+    return n;
 }
 
 #ifdef _OPENMP
@@ -123,57 +178,6 @@ static inline void pair_rows(const int64_t *restrict pairs, int64_t count, int m
         }
     }
     free(cursor);
-}
-
-/* The leaves next to every cell, itself included, as rows: those of cell `n` are
- * `(*neighbours)[row[n]:row[n + 1]]`. Returns `row`; free both. */
-static inline int64_t *near_rows(const int64_t *pairs, int64_t count, int64_t nodes,
-                                 int64_t **neighbours) {
-    int64_t *row = malloc(sizeof *row * (size_t)(nodes + 1));
-    *neighbours = malloc(sizeof **neighbours * (size_t)(2 * count + 1));
-    pair_rows(pairs, count, 1, nodes, row, *neighbours);
-    return row;
-}
-
-/* The sources near one leaf in contiguous arrays, padded with zero charges. */
-typedef struct {
-    double *x, *y, *q;
-    int64_t capacity;
-} Sources;
-
-static inline void reserve(Sources *near, int64_t size) {
-    if (size <= near->capacity) return;
-    free(near->x);
-    near->capacity = round_up(2 * size);
-    near->x = aligned_alloc(64, sizeof(double) * 3 * (size_t)near->capacity);
-    near->y = near->x + near->capacity;
-    near->q = near->y + near->capacity;
-}
-
-/* Gather the sources of the leaves `list[:size]`; `*self` is where leaf `node` starts. */
-static inline int64_t gather(Sources *near, const int64_t *list, int64_t size, int64_t node,
-                      const double *x, const double *y, const double *q,
-                      const int64_t *start, const int64_t *end, int64_t *self) {
-    int64_t n = 0;
-    for (int64_t i = 0; i < size; i++) n += end[list[i]] - start[list[i]];
-    reserve(near, n + LANES);
-    n = 0;
-    for (int64_t i = 0; i < size; i++) {
-        int64_t first = start[list[i]], length = end[list[i]] - first;
-        if (list[i] == node) *self = n;
-        for (int64_t j = 0; j < length; j++) {
-            near->x[n + j] = x[first + j];
-            near->y[n + j] = y[first + j];
-            near->q[n + j] = q[first + j];
-        }
-        n += length;
-    }
-    for (; n % LANES; n++) {
-        near->x[n] = near->x[0];
-        near->y[n] = near->y[0];
-        near->q[n] = 0.0;
-    }
-    return n;
 }
 
 #endif

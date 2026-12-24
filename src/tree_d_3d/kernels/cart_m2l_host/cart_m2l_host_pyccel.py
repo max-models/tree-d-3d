@@ -27,7 +27,7 @@ def cart_m2l_host(
     m2l_coef: "float[:]",
     local: "float[:,:]",
 ) -> None:
-    """Add the expansions of cells ``sources[row_start[n]:row_start[n + 1]]`` to cell ``n``.
+    """The local expansion of every cell ``n`` from cells ``sources[row_start[n]:row_start[n + 1]]``.
 
     For ``t = c_dst - c_src`` the Taylor coefficients ``A_g(t)`` of the softened kernel
     follow from the recurrence on ``rec``; then ``T_b += m2l_coef * m_a * A_g`` over the
@@ -46,8 +46,6 @@ def cart_m2l_host(
         acc = np.empty(n_coef, dtype=float)
         coef = np.empty(n_coef, dtype=float)
         for dst in range(64 * chunk, min(64 * chunk + 64, n_nodes)):
-            if row_start[dst + 1] == row_start[dst]:
-                continue
             for i in range(n_coef):
                 acc[i] = 0.0
             cx = dst_center[dst, 0]
@@ -75,6 +73,6 @@ def cart_m2l_host(
                         m2l_coef[t] * moments[src, m2l[t, 1]] * coef[m2l[t, 2]]
                     )
             for i in range(n_coef):
-                local[dst, i] += acc[i]
+                local[dst, i] = acc[i]
         del acc
         del coef

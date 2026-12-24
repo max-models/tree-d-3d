@@ -86,7 +86,6 @@ void fmm_m2l_table_host(int64_t *row_start, const int64_t *row_start_shape, int6
 #pragma omp for schedule(dynamic, 64)
         for (int64_t n = 0; n < nodes; n++) {
             const int64_t first = row_start[n], count = row_start[n + 1] - first;
-            if (!count) continue;
             double b[2 * MAX_SIZE];
             cell(tables, moments, size, sources + first, edge_class + first, count, b);
             double charge = 0.0;
@@ -95,8 +94,8 @@ void fmm_m2l_table_host(int64_t *row_start, const int64_t *row_start_shape, int6
             const double shrink = 1.0 / radius[n];
             double scale = 1.0;
             for (int64_t l = 0; l < size; l++, scale *= shrink) {
-                local_re[n * size + l] += b[l] * scale;
-                local_im[n * size + l] += b[width + l] * scale;
+                local_re[n * size + l] = b[l] * scale;
+                local_im[n * size + l] = b[width + l] * scale;
             }
         }
     }

@@ -27,13 +27,14 @@ def cart_m2l_host(
     m2l_coef,
     local,
 ):
-    """Add the expansions of cells ``sources[row_start[n]:row_start[n + 1]]`` to cell ``n``.
+    """The local expansion of every cell ``n`` from cells ``sources[row_start[n]:row_start[n + 1]]``.
 
     See ``cart_m2l_host_pyccel``.
     """
     n_coef = moments.shape[1]
     n_nodes = row_start.shape[0] - 1
     eps2 = softening * softening
+    local[...] = 0.0
     scatter = term_matrix(m2l[:, 0], n_coef)
     dst_all, edge_all = expand(row_start[:-1], row_start[1:])
     for part in chunks(np.full(len(edge_all), max(len(m2l), 1))):

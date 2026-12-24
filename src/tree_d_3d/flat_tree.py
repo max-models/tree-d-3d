@@ -676,14 +676,27 @@ class FlatQuadtree:
             _CACHE[key] = _binomial_table(2 * self.order + 1)
         return _CACHE[key]
 
+    def _sorted_sources(self):
+        """The sources' positions and charges in tree order (``perm``), kept until they change."""
+        if self._sorted is None:
+            spos = getattr(self, "_sorted_pos", None)
+            if spos is None:
+                # one spare column: Pyccel takes a (2, 1) array for a Fortran-ordered one
+                n = self.pos.shape[1]
+                spos = np.zeros((2, n + 1))
+                spos[:, :n] = self.pos[:, self.perm]
+            self._sorted = (spos, np.take(self.charge, self.perm))
+        return self._sorted
+
     def _upward(self, kernel, *arrays) -> None:
         """Run a moments kernel from the leaves up: on the GPU, one launch per level."""
         levels = np.asarray(self.levels, dtype=np.int64)
         common = (self.node_center, self.node_start, self.node_end, self.node_child)
-        particles = (self.pos, self.charge, self.perm)
         if isinstance(self.pos, np.ndarray):
-            kernel(*particles, levels, *common, *arrays)
+            slots = np.arange(self.pos.shape[1], dtype=np.int64)
+            kernel(*self._sorted_sources(), slots, levels, *common, *arrays)
             return
+        particles = (self.pos, self.charge, self.perm)
         bounds = self._xp.asarray(levels)
         for depth in range(len(levels) - 2, -1, -1):
             kernel(
@@ -810,12 +823,15 @@ class FlatQuadtree:
         n = self.pos.shape[1]
         if len(self.charge) != n:
             raise ValueError("positions and charges must have the same length")
-        if not bool(self._xp.all(self._xp.isfinite(self.pos))):
+        # the extremes tell NaN and infinity too
+        lo = _host(self.pos.min(axis=1)).tolist() if n else [0.0, 0.0]
+        hi = _host(self.pos.max(axis=1)).tolist() if n else [0.0, 0.0]
+        if not np.all(np.isfinite((lo, hi))):
             raise ValueError("Particle position must be finite")
-        lo = [[root_quad.xmid - root_quad.half], [root_quad.ymid - root_quad.half]]
-        hi = [[root_quad.xmid + root_quad.half], [root_quad.ymid + root_quad.half]]
-        lo, hi = self._xp.asarray(lo), self._xp.asarray(hi)
-        if bool(self._xp.any(self.pos < lo)) or bool(self._xp.any(self.pos > hi)):
+        centre, half = (root_quad.xmid, root_quad.ymid), root_quad.half
+        if n and any(
+            low < c - half or high > c + half for low, high, c in zip(lo, hi, centre)
+        ):
             raise ValueError("Particle lies outside tree bounds")
         self.leaf_capacity = int(leaf_capacity)
         self.max_depth = int(max_depth)
@@ -943,18 +959,6 @@ class FlatQuadtree:
         """Views of every node that holds at least one particle."""
         occupied = _host(self._xp.flatnonzero(self.node_end > self.node_start))
         return [FlatNode(self, int(i)) for i in occupied]
-
-    def _sorted_sources(self):
-        """The sources' positions and charges in tree order (``perm``), kept until they change."""
-        if self._sorted is None:
-            spos = getattr(self, "_sorted_pos", None)
-            if spos is None:
-                # one spare column: Pyccel takes a (2, 1) array for a Fortran-ordered one
-                n = self.pos.shape[1]
-                spos = np.zeros((2, n + 1))
-                spos[:, :n] = self.pos[:, self.perm]
-            self._sorted = (spos, np.ascontiguousarray(self.charge[self.perm]))
-        return self._sorted
 
     def _target_order(self, targets: np.ndarray) -> np.ndarray:
         """An order of the targets in which consecutive ones are close.
@@ -1425,7 +1429,7 @@ class FlatQuadtree:
                 return m2l, p2p, sizes
             capacity = np.maximum(2 * capacity, sizes[:3])
 
-    def _coulomb_fmm(self, theta, softening, phi, field):
+    def _coulomb_fmm(self, theta, softening, potential, single, phi, field):
         """`fmm` for ``kernel="coulomb"``: Cartesian expansions, on the CPU."""
         if not isinstance(self.pos, np.ndarray):
             raise NotImplementedError("the Coulomb FMM runs on the CPU (NumPy arrays)")
@@ -1435,7 +1439,8 @@ class FlatQuadtree:
             self._traversals[theta] = self._traverse(theta)
         m2l, p2p, sizes = self._traversals[theta]
         tables = _cartesian.tables(self.order)
-        local = np.zeros((self.node_count, _cartesian.size(self.order)))
+        shape = (self.node_count, _cartesian.size(self.order))
+        local = np.empty(shape) if sizes[0] else np.zeros(shape)
         if sizes[0]:
             rows, partners = self._m2l_rows(theta, m2l, slice(0, int(sizes[0])))
             k.cart_m2l_host(
@@ -1463,8 +1468,8 @@ class FlatQuadtree:
             local,
         )
         spos, scharge = self._sorted_sources()
-        phi_sorted = np.zeros(n)
-        field_sorted = np.zeros((2, n + 1))
+        phi_sorted = np.empty(n)
+        field_sorted = np.empty((2, n + 1))
         status = np.zeros(1, dtype=np.int64)
         k.cart_evaluate_host(
             spos,
@@ -1483,6 +1488,8 @@ class FlatQuadtree:
             p2p,
             int(sizes[1]),
             softening,
+            1 if potential else 0,
+            1 if single else 0,
             phi_sorted,
             field_sorted,
             status,
@@ -1490,7 +1497,8 @@ class FlatQuadtree:
         if int(status[0]):
             status[0] = self.perm[int(status[0]) - 1] + 1
         _check(status)
-        k.from_tree_order(self.perm, phi_sorted, phi)
+        if potential:
+            k.from_tree_order(self.perm, phi_sorted, phi)
         for axis in range(2):
             k.from_tree_order(self.perm, field_sorted[axis], field[axis])
         self.fmm_pairs = (int(sizes[0]), int(sizes[1]))
@@ -1530,7 +1538,12 @@ class FlatQuadtree:
     )
     @sp.profile("tree_d_3d.flat_tree.fmm", tags=_PROFILE_TAGS)
     def fmm(
-        self, *, theta: float = 0.5, softening: float = 0.0, potential: bool = True
+        self,
+        *,
+        theta: float = 0.5,
+        softening: float = 0.0,
+        potential: bool = True,
+        single: bool = False,
     ):
         """Potential and field at every source, by the FMM.
 
@@ -1548,6 +1561,10 @@ class FlatQuadtree:
         the exact near field only.
         ``potential=False`` skips the potential (returned as zeros), which saves
         a logarithm per near-field pair of line charges when only forces are needed.
+        ``single=True`` lets the compiled CPU kernel of point charges sum the near field in
+        single precision, about twice as fast: errors of about 1e-7, and the total force
+        vanishes to 1e-8 of the sum of its terms rather than to round-off. Line charges
+        ignore it.
         `fmm_at` is the same at points other than the sources.
         """
         theta = _finite("theta", theta, minimum=0)
@@ -1560,7 +1577,7 @@ class FlatQuadtree:
         if not n:
             return phi, field
         if self.kernel != "log":
-            return self._coulomb_fmm(theta, softening, phi, field)
+            return self._coulomb_fmm(theta, softening, potential, single, phi, field)
         k = self._kernels
         count = self.node_count
         # the interaction lists depend on the cells only: kept for set_charges
@@ -1627,8 +1644,8 @@ class FlatQuadtree:
         status = self._xp.zeros(1, dtype=np.int64)
         if host and not collectives.is_parallel(self.comm):
             spos, scharge = self._sorted_sources()
-            phi_sorted = np.zeros(n)
-            field_sorted = np.zeros((2, n + 1))
+            phi_sorted = np.empty(n)
+            field_sorted = np.empty((2, n + 1))
             k.fmm_evaluate_host(
                 spos,
                 scharge,

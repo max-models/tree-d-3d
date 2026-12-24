@@ -25,7 +25,7 @@ def fmm_m2l_table_host(
     local_re: "float[:,:]",
     local_im: "float[:,:]",
 ) -> None:
-    """Add the multipoles of cells ``sources[row_start[n]:row_start[n + 1]]`` to cell ``n``.
+    """The local expansion of every cell ``n`` from cells ``sources[row_start[n]:row_start[n + 1]]``.
 
     With moments ``a_k`` and local coefficients ``b_l`` in units of the powers of their
     cell's circumradius ``radius``, partner ``e`` adds
@@ -44,8 +44,6 @@ def fmm_m2l_table_host(
         b_re = np.empty(size, dtype=float)
         b_im = np.empty(size, dtype=float)
         for dst in range(64 * chunk, min(64 * chunk + 64, n_nodes)):
-            if row_start[dst + 1] == row_start[dst]:
-                continue
             for l in range(size):
                 b_re[l] = 0.0
                 b_im[l] = 0.0
@@ -67,8 +65,8 @@ def fmm_m2l_table_host(
             scale = 1.0
             shrink = 1.0 / radius[dst]
             for l in range(size):
-                local_re[dst, l] += b_re[l] * scale
-                local_im[dst, l] += b_im[l] * scale
+                local_re[dst, l] = b_re[l] * scale
+                local_im[dst, l] = b_im[l] * scale
                 scale *= shrink
         del b_re
         del b_im

@@ -19,7 +19,6 @@ void cart_m2l_host(int64_t *row_start, const int64_t *row_start_shape, int64_t *
         vec coef[size], mom[size], acc[size];
 #pragma omp for schedule(dynamic, 64)
         for (int64_t dst = 0; dst < nodes; dst++) {
-            if (row_start[dst + 1] == row_start[dst]) continue;
             for (int64_t i = 0; i < size; i++) acc[i] = splat(0.0);
             for (int64_t e = row_start[dst]; e < row_start[dst + 1]; e += LANES) {
                 vec tx, ty;
@@ -33,7 +32,7 @@ void cart_m2l_host(int64_t *row_start, const int64_t *row_start_shape, int64_t *
                     double *to = (double *)mom + lane;
                     for (int64_t i = 0; i < size; i++) to[i * LANES] = here ? a[i] : 0.0;
                 }
-                const vec inv = inverse_sqrt(tx * tx + ty * ty + eps2), inv2 = inv * inv;
+                const vec inv = inverse_sqrt(tx * tx + ty * ty + eps2, 0), inv2 = inv * inv;
                 coef[0] = inv;
                 for (int64_t i = 1; i < size; i++) {
                     const double n = (double)(ex[i] + ey[i]);
@@ -48,7 +47,7 @@ void cart_m2l_host(int64_t *row_start, const int64_t *row_start_shape, int64_t *
                 for (int64_t t = 0; t < terms; t++)
                     acc[m2l[3 * t]] += m2l_coef[t] * mom[m2l[3 * t + 1]] * coef[m2l[3 * t + 2]];
             }
-            for (int64_t i = 0; i < size; i++) local[dst * size + i] += total(acc[i]);
+            for (int64_t i = 0; i < size; i++) local[dst * size + i] = total(acc[i]);
         }
     }
 }
