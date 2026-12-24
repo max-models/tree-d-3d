@@ -819,11 +819,17 @@ class ElectrostaticSimulation:
 
     def _final_kick(self) -> None:
         """The second electric half-kick, and the total forces, on the host."""
-        vel = self._velocities
-        mobile = ~self._fixed
-        inv_mass = 1 / self._masses[mobile]
-        vel[:, mobile] += 0.5 * self.dt * self._electric[:, mobile] * inv_mass
-        self._set_forces()
+        if self.num_particles:
+            _kernels().kick_forces(
+                *self._velocities,
+                *self._electric,
+                self._charges,
+                self._masses,
+                self._fixed,
+                self.B_z,
+                self.dt,
+                *self._forces,
+            )
 
     def _device_step(self) -> DeviceFMM | FlatQuadtree | None:
         """`step` with the particles on the GPU."""
@@ -1112,21 +1118,18 @@ class ElectrostaticSimulation:
         self.compute_fields(include_fixed=False, potential=False)
         if self._walls or self._objects:
             self._set_forces()  # an absorbed body keeps the force at the start of its step
-        mobile = ~self._fixed
-        inv_mass = 1 / self._masses[mobile]
-        vel = self._velocities
-        vel[:, mobile] += 0.5 * self.dt * self._electric[:, mobile] * inv_mass
-        angle = self._charges[mobile] / self._masses[mobile] * self.B_z * self.dt
-        c, s = np.cos(angle), np.sin(angle)
-        # Stable integral of the rotation, including the B=0 limit.
-        a = np.sinc(angle / np.pi)
-        b = 0.5 * angle * np.sinc(angle / (2 * np.pi)) ** 2
-        vx, vy = vel[0, mobile], vel[1, mobile]
         start = self._positions.copy() if self._objects else None
-        self._positions[:, mobile] += self.dt * np.stack(
-            (a * vx + b * vy, a * vy - b * vx)
-        )
-        vel[:, mobile] = np.stack((c * vx + s * vy, c * vy - s * vx))
+        if self.num_particles:
+            _kernels().kick_drift(
+                *self._positions,
+                *self._velocities,
+                *self._electric,
+                self._charges,
+                self._masses,
+                self._fixed,
+                self.B_z,
+                self.dt,
+            )
         self._absorb(start)
         tree = self.compute_fields(include_fixed=False, potential=False)
         self._final_kick()

@@ -883,22 +883,17 @@ class FlatQuadtree:
             self._traversals[key] = (edge_class, *found)
         edge_class, table_re, table_im = self._traversals[key]
         radius = np.sqrt(2.0) * self.node_half
-        scale = radius[:, None] ** np.arange(self.order + 1)
-        scaled_re, scaled_im = np.zeros_like(scale), np.zeros_like(scale)
         self._kernels.fmm_m2l_table_host(
             rows,
             partners,
             edge_class,
             table_re,
             table_im,
-            np.log(radius),
-            self.moment_re / scale,
-            self.moment_im / scale,
-            scaled_re,
-            scaled_im,
+            radius,
+            self.moment_re,
+            self.moment_im,
+            *local,
         )
-        local[0][...] += scaled_re / scale
-        local[1][...] += scaled_im / scale
 
     def _fmm_shares(self, theta: float) -> tuple[slice, slice, slice]:
         """This rank's M2L pairs, leaves (for L2P) and P2P pairs, each an even share."""
@@ -1495,8 +1490,9 @@ class FlatQuadtree:
         if int(status[0]):
             status[0] = self.perm[int(status[0]) - 1] + 1
         _check(status)
-        phi[self.perm] = phi_sorted
-        field[:, self.perm] = field_sorted[:, :n]
+        k.from_tree_order(self.perm, phi_sorted, phi)
+        for axis in range(2):
+            k.from_tree_order(self.perm, field_sorted[axis], field[axis])
         self.fmm_pairs = (int(sizes[0]), int(sizes[1]))
         return phi, field
 
@@ -1653,8 +1649,10 @@ class FlatQuadtree:
             )
             if int(status[0]):
                 status[0] = self.perm[int(status[0]) - 1] + 1
-            phi[self.perm] = phi_sorted
-            field[:, self.perm] = field_sorted[:, :n]
+            if potential:
+                k.from_tree_order(self.perm, phi_sorted, phi)
+            for axis in range(2):
+                k.from_tree_order(self.perm, field_sorted[axis], field[axis])
         elif not collectives.is_parallel(self.comm):
             k.fmm_evaluate(
                 self.pos,

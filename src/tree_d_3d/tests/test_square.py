@@ -126,7 +126,7 @@ def test_numpy_kernels_match_the_loops():
     for translate in versions[1]:
         local = np.zeros((2, t.node_count, 7))
         moments = (t.moment_re, t.moment_im)
-        radius = np.log(t.node_half)
+        radius = np.sqrt(2.0) * t.node_half
         translate(rows, partners, edge, *table, radius, *moments, *local)
         results.append(local)
     np.testing.assert_allclose(results[0], results[1], rtol=1e-11, atol=1e-11)

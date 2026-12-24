@@ -67,7 +67,7 @@ tree_d_3d = "tree_d_3d"
 where = [ "src" ]
 
 [tool.setuptools.package-data]
-"*" = [ "*.cu", "*.cuh", "py.typed" ]  # CUDA sources are compiled at run time
+"*" = [ "*.c", "*.cu", "*.cuh", "*.h", "py.typed" ]  # C and CUDA sources are compiled at run time
 
 [tool.ruff]
 target-version = "py310"

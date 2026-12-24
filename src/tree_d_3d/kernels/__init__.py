@@ -71,6 +71,9 @@ HOST_KERNEL_NAMES = (
     "dual_traverse",
     "log_targets_host",
     "cart_targets_host",
+    "from_tree_order",
+    "kick_drift",
+    "kick_forces",
 )
 
 _COMPILED: bool | None = None
