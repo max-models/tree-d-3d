@@ -34,7 +34,7 @@ Usage::
     python examples/plasma_sheath.py [--output examples/output] [--quick]
 
 ``--quick`` uses fewer particles and a shorter run (well under a minute instead of
-roughly ten). Needs Plotly (``pip install 'tree-d-3d[examples]'``).
+roughly ten). Needs Plotly (``uv sync --extra examples``).
 """
 
 from __future__ import annotations

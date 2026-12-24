@@ -22,7 +22,7 @@ Usage::
     python examples/fmm_scaling.py [--output examples/output] [--quick]
 
 ``--quick`` uses fewer particles and a narrower N range (well under a minute instead
-of a few minutes). Needs Plotly (``pip install 'tree-d-3d[examples]'``).
+of a few minutes). Needs Plotly (``uv sync --extra examples``).
 """
 
 from __future__ import annotations

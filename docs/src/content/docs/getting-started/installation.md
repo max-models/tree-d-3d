@@ -10,7 +10,8 @@ Without a working Pyccel the NumPy versions of the kernels run instead, which is
 slower for the tree kernels.
 
 ```bash
-pip install "tree-d-3d @ git+https://github.com/max-models/tree-d-3d"
+uv add "tree-d-3d @ git+https://github.com/max-models/tree-d-3d"           # in a project
+uv pip install "tree-d-3d @ git+https://github.com/max-models/tree-d-3d"   # in an existing environment
 ```
 
 The kernels are compiled on first use and cached in `~/.cache/tree-d-3d/kernels`
@@ -32,8 +33,5 @@ may not run on another CPU, and `-ffast-math` changes the rounding, so none are 
 | `docs`  | the notebook runner and griffe for the API reference      |
 | `dev`   | formatters and linters, plus the `test` and `docs` extras |
 
-For development, clone the repository and run `make install` (uv), or
-
-```bash
-pip install -e ".[dev]"
-```
+For development, clone the repository and run `make install`
+(`uv sync --extra dev` and the pre-commit hooks).

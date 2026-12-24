@@ -36,7 +36,7 @@ Usage::
     python examples/conserving_tree_code.py [--output examples/output] [--quick]
 
 ``--quick`` uses fewer particles and steps (about 20 s instead of a few minutes).
-Needs Plotly (``pip install 'tree-d-3d[examples]'``).
+Needs Plotly (``uv sync --extra examples``).
 """
 
 from __future__ import annotations

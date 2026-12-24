@@ -34,7 +34,7 @@ Usage::
     python examples/coulomb_explosion.py [--output examples/output] [--quick]
 
 ``--quick`` uses fewer particles (well under a minute); ``--smoke`` is the tiny configuration
-the test suite runs. Needs Plotly (``pip install 'tree-d-3d[examples]'``).
+the test suite runs. Needs Plotly (``uv sync --extra examples``).
 """
 
 from __future__ import annotations

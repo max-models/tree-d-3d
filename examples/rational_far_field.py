@@ -36,7 +36,7 @@ Usage::
     python examples/rational_far_field.py [--output examples/output] [--quick]
 
 ``--quick`` uses smaller clouds and fewer orders (about 20 s instead of a few minutes).
-Needs Plotly (``pip install 'tree-d-3d[examples]'``). The scripts behind the tables in the
+Needs Plotly (``uv sync --extra examples``). The scripts behind the tables in the
 research notes are ``benchmarks/rational_far_field*.py``.
 """
 
