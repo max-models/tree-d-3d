@@ -37,7 +37,7 @@ FMM_LEAF_CAPACITY = {"log": 96, "coulomb": 96}
 #: ``(theta, order)`` of the FMM on the CPU. The translations are cheap next to the near
 #: field, so more terms and fewer near cells take less time than ``theta = 0.5`` with order
 #: 18 (log) or 4 (coulomb), and are at least as accurate.
-FMM_THETA_ORDER = {"log": (0.64, 25), "coulomb": (0.71, 8)}
+FMM_THETA_ORDER = {"log": (0.71, 28), "coulomb": (0.71, 8)}
 
 # name -> (axis, sign): a particle is beyond the wall when
 # sign * (coordinate - wall) > 0.

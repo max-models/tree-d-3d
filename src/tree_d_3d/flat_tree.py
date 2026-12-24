@@ -906,14 +906,16 @@ class FlatQuadtree:
         key = ("m2l_square", theta, share.start, share.stop)
         if key not in self._traversals:
             edge_class, classes = self._m2l_classes(theta, rows, partners, share)
-            found = _square.tables(classes, self.order, theta)
-            self._traversals[key] = (edge_class, *found)
-        edge_class, table_re, table_im = self._traversals[key]
+            kinds, image = _square.images(classes)
+            found = _square.tables(kinds, self.order, theta)
+            self._traversals[key] = (edge_class, image, *found)
+        edge_class, image, table_re, table_im = self._traversals[key]
         radius = np.sqrt(2.0) * self.node_half
         self._kernels.fmm_m2l_table_host(
             rows,
             partners,
             edge_class,
+            image,
             table_re,
             table_im,
             radius,

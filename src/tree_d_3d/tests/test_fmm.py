@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import cunumpy as xp
 import numpy as np
 import pytest
 from scipy.optimize import brentq
@@ -280,3 +281,22 @@ def test_fmm_at_validation():
     with pytest.raises(ValueError, match="theta"):
         tree.fmm_at(pos, theta=1.0)
     assert tree.fmm_at(np.zeros((2, 0)))[1].shape == (2, 0)
+
+
+@pytest.mark.parametrize("kernel", ["log", "coulomb"])
+@pytest.mark.parametrize("theta", [0.5, 1.0 / np.sqrt(5.0)])
+def test_every_version_finds_the_same_cell_pairs(kernel, theta):
+    """Equal cells can lie at exactly theta; rounding does not decide about them."""
+    rng = np.random.default_rng(1)
+    pos, q = rng.uniform(-1, 1, (2, 2000)), rng.normal(size=2000)
+    lists = []
+    for version in (None, "pyccel", "numpy"):
+        with xp.kernels.use_host_kernel_implementation(version):
+            tree = FlatQuadtree(
+                pos, q, Quad(0.01, 0.0, 1.05), kernel=kernel, leaf_capacity=5
+            )
+            m2l, p2p, sizes = tree._traverse(theta)
+            lists.append((m2l[: sizes[0]].copy(), p2p[: sizes[1]].copy()))
+    for m2l, p2p in lists[1:]:
+        np.testing.assert_array_equal(m2l, lists[0][0])
+        np.testing.assert_array_equal(p2p, lists[0][1])

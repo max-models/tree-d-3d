@@ -15,6 +15,7 @@ def fmm_m2l_table_host(
     row_start,
     sources,
     edge_class,
+    image,
     table_re,
     table_im,
     radius,
@@ -31,11 +32,14 @@ def fmm_m2l_table_host(
     moments = (moment_re + 1j * moment_im) / scale
     total = np.zeros(local_re.shape, dtype=np.complex128)
     order = np.argsort(kind, kind="stable")
-    bounds = np.searchsorted(kind[order], np.arange(table_re.shape[0] + 1))
-    for c in range(table_re.shape[0]):
+    bounds = np.searchsorted(kind[order], np.arange(len(image) + 1))
+    for c, (row, turn, flip) in enumerate(image):
         part = order[bounds[c] : bounds[c + 1]]
-        table = table_re[c] + 1j * table_im[c]
-        np.add.at(total, dst[part], moments[src[part]] @ table)
+        table = table_re[row] + 1j * table_im[row]
+        phase = np.array([1, -1j, -1, 1j])[turn * np.arange(table.shape[0]) % 4]
+        a = moments[src[part]] * phase
+        b = (a.conj() @ table).conj() if flip else a @ table
+        np.add.at(total, dst[part], b * phase)
     np.add.at(total[:, 0], dst, moments[src, 0] * np.log(radius[dst]))
     total /= scale
     local_re[...] = total.real
