@@ -221,24 +221,6 @@ def test_coulomb_fmm_without_pyccel_and_on_a_set_charges_tree():
     )
 
 
-@pytest.mark.parametrize("softening", [0.0, 0.01])
-def test_coulomb_near_field_in_single_precision(softening):
-    """Close to the double sum, also for pairs far below the resolution of a float."""
-    pos, q = cloud(3000, seed=14)
-    pos[:, 1] = pos[:, 0] + (1e-9, 2e-9)
-    tree = FlatQuadtree(pos, q * 1e-19, Quad(0, 0, 1), leaf_capacity=32)
-    phi, field = tree.fmm(softening=softening)
-    for potential in (True, False):
-        single = tree.fmm(softening=softening, single=True, potential=potential)
-        scale = np.sqrt(np.mean(field[:, 2:] ** 2))
-        assert np.max(np.abs(single[1] - field)[:, 2:]) < 1e-4 * scale
-        np.testing.assert_allclose(single[1][:, :2], field[:, :2], rtol=1e-5)
-        if potential:
-            np.testing.assert_allclose(
-                single[0], phi, rtol=1e-5, atol=1e-6 * abs(phi[2:]).max()
-            )
-
-
 @pytest.mark.parametrize("kernel", ["coulomb", "log"])
 def test_fmm_at_targets_matches_the_direct_sum(kernel):
     rng = np.random.default_rng(13)

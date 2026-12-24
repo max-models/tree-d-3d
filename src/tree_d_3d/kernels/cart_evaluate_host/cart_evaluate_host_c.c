@@ -14,7 +14,7 @@ void cart_evaluate_host(double *spos, const int64_t *spos_shape, double *scharge
                         const int64_t *mono_dir_shape, int64_t *ex, const int64_t *ex_shape,
                         int64_t *ey, const int64_t *ey_shape, int64_t *grad,
                         const int64_t *grad_shape, int64_t *pairs, const int64_t *pairs_shape,
-                        int64_t count, double softening, int64_t with_potential, int64_t single, double *phi,
+                        int64_t count, double softening, int64_t with_potential, double *phi,
                         const int64_t *phi_shape, double *field, const int64_t *field_shape,
                         int64_t *status, const int64_t *status_shape) {
     const int64_t size = local_shape[1];
@@ -56,7 +56,7 @@ void cart_evaluate_host(double *spos, const int64_t *spos_shape, double *scharge
     const Near near = {.nodes = node_count, .start = node_start, .end = node_end,
                        .child = node_child, .x = x, .y = y, .q = scharge, .phi = phi,
                        .ex = field_x, .ey = field_y, .eps2 = softening * softening,
-                       .potential = with_potential != 0, .single = single != 0};
+                       .potential = with_potential != 0};
     const int64_t failed = near_field(&near, pairs, count);
     if (failed) status[0] = failed;
 }

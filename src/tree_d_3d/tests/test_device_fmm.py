@@ -707,5 +707,4 @@ def test_precision_argument(gpu):
     with xp.use_backend("numpy"):
         assert simulation(None).precision == "float64"
         with pytest.raises(ValueError, match="CuPy backend"):
-            simulation("float32", kernel="log")
-        assert simulation("float32").precision == "float32"
+            simulation("float32")

@@ -2,12 +2,7 @@
  *
  * The leaves, in tree order, are cut into blocks, and a block is one thread's. A pair of
  * leaves in one block is summed once, for both of them; a pair in two blocks is summed by
- * each for its own leaf, so no thread writes another's particles.
- *
- * The Coulomb sums can be done in single precision (`single`), with twice the pairs per vector
- * and about 1e-7 of error: the positions become 32-bit integers on a grid over the leaf and its
- * neighbours, whose differences are exact. A leaf with a pair too close for the grid is summed
- * in double precision. */
+ * each for its own leaf, so no thread writes another's particles. */
 #ifndef TREE_D_3D_NEAR_H
 #define TREE_D_3D_NEAR_H
 
@@ -19,14 +14,12 @@ typedef struct {
     const double *x, *y, *q;            /* the particles, in tree order */
     double *phi, *ex, *ey;              /* what is added to */
     double eps2;
-    int potential, single;
+    int potential;
 } Near;
 
-/* Sources in contiguous arrays, and what they receive; `single` is the same on the grid. */
+/* Sources in contiguous arrays, and what they receive. */
 typedef struct {
     double *x, *y, *q, *phi, *fx, *fy;
-    int32_t *ix, *iy;
-    float *iq, *iphi, *ifx, *ify;
     int64_t capacity, size, padded;
 } Buffer;
 
@@ -34,31 +27,40 @@ static inline void reserve(Buffer *b, int64_t size) {
     if (size <= b->capacity) return;
     free(b->x);
     const int64_t n = b->capacity = (2 * size + 63) / 64 * 64;
-    b->x = aligned_alloc(64, (6 * sizeof(double) + 6 * sizeof(float)) * (size_t)n);
+    b->x = aligned_alloc(64, 6 * sizeof(double) * (size_t)n);
     b->y = b->x + n;
     b->q = b->y + n;
     b->phi = b->q + n;
     b->fx = b->phi + n;
     b->fy = b->fx + n;
-    b->ix = (int32_t *)(b->fy + n);
-    b->iy = b->ix + n;
-    b->iq = (float *)(b->iy + n);
-    b->iphi = b->iq + n;
-    b->ifx = b->iphi + n;
-    b->ify = b->ifx + n;
 }
 
-static inline void append(Buffer *b, const Near *f, int64_t leaf) {
-    const int64_t first = f->start[leaf], n = f->end[leaf] - first;
+/* Particles that follow each other. */
+typedef struct {
+    int64_t first, last;
+} Run;
+
+/* Add the particles `[first, last)` to the `n` runs. */
+static inline int64_t extend(Run *runs, int64_t n, int64_t first, int64_t last) {
+    if (n && runs[n - 1].last == first) {
+        runs[n - 1].last = last;
+        return n;
+    }
+    runs[n] = (Run){first, last};
+    return n + 1;
+}
+
+static inline void append(Buffer *b, const Near *f, Run run) {
+    const int64_t first = run.first, n = run.last - first;
     memcpy(b->x + b->size, f->x + first, sizeof(double) * (size_t)n);
     memcpy(b->y + b->size, f->y + first, sizeof(double) * (size_t)n);
     memcpy(b->q + b->size, f->q + first, sizeof(double) * (size_t)n);
     b->size += n;
 }
 
-/* Whole vectors of `room` sources, and one to spare: charges of zero. */
-static inline void pad(Buffer *b, int64_t room) {
-    b->padded = (b->size / room + 2) * room;
+/* Whole vectors of sources, and one to spare: charges of zero. */
+static inline void pad(Buffer *b) {
+    b->padded = (b->size / LANES + 2) * LANES;
     for (int64_t j = b->size; j < b->padded; j++) {
         b->x[j] = b->x[0];
         b->y[j] = b->y[0];
@@ -67,7 +69,6 @@ static inline void pad(Buffer *b, int64_t room) {
 }
 
 static const veci LANE = {0, 1, 2, 3, 4, 5, 6, 7};
-static const vecs LANEF = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
 
 /* What a target receives. */
 typedef struct {
@@ -143,125 +144,9 @@ static const Summer SUMMERS[2][2][2] = {{{sum_0000, sum_0001}, {sum_0010, sum_00
                                         {{sum_1000, sum_1001}, {sum_1010, sum_1011}}};
 #endif
 
-#ifndef NEAR_LOGARITHMIC
-/* The particles lie within `GRID` steps of the origin of the grid, and a pair closer than
- * `CLOSE` steps is left to double precision. */
-#define GRID 536870912.0 /* 2^29 */
-#define CLOSE 1048576.0f /* 2^20 */
-
-/* `sum` on the grid, in steps of it and the charges in units of the largest; `met` when a pair
- * is too close. */
-static inline __attribute__((always_inline)) Sum
-sum_single(Buffer *b, int64_t from, int32_t x, int32_t y, float charge, float eps2,
-           const int mutual, const int potential) {
-    const int32_t *restrict bx = b->ix, *restrict by = b->iy;
-    const float *restrict bq = b->iq;
-    float *restrict bphi = b->iphi, *restrict bfx = b->ifx, *restrict bfy = b->ify;
-    const int64_t size = b->size;
-    vecf p = splatf(0.0f), fx = p, fy = p, least = splatf(4.0e18f);
-    int64_t j = from / (2 * LANES) * (2 * LANES);
-    const vecs here = LANEF >= (int32_t)(from - j);
-    vecf back = (vecf)((vecs)splatf(charge) & here);
-    vecf q = (vecf)((vecs)loadf(bq + j) & here);
-    vecf skip = (vecf)((vecs)least & ~here) + eps2; /* the sources left out are far */
-    while (j < size) {
-        const vecf dx = __builtin_convertvector(x - loadi(bx + j), vecf);
-        const vecf dy = __builtin_convertvector(y - loadi(by + j), vecf);
-        const vecf r2 = dx * dx + (dy * dy + skip);
-        least = smaller(least, r2);
-        const vecf v = inverse_sqrtf(r2), u = v * v * v;
-        const vecf w = q * u;
-        fx += w * dx;
-        fy += w * dy;
-        if (potential) p += q * v;
-        if (mutual) {
-            const vecf t = back * u;
-            storef(bfx + j, loadf(bfx + j) - t * dx);
-            storef(bfy + j, loadf(bfy + j) - t * dy);
-            if (potential) storef(bphi + j, loadf(bphi + j) + back * v);
-        }
-        j += 2 * LANES;
-        back = splatf(charge);
-        skip = splatf(eps2);
-        q = loadf(bq + j);
-    }
-    Sum s = {0.0, 0.0, 0.0, 0};
-    for (int i = 0; i < 2 * LANES; i++) {
-        s.phi += p[i];
-        s.fx += fx[i];
-        s.fy += fy[i];
-        s.met |= least[i] < CLOSE * CLOSE;
-    }
-    return s;
-}
-typedef Sum (*SingleSummer)(Buffer *, int64_t, int32_t, int32_t, float, float);
-#define SINGLE(M, P)                                                                        \
-    static __attribute__((noinline)) Sum single_##M##P(                                     \
-        Buffer *b, int64_t from, int32_t x, int32_t y, float charge, float eps2) {          \
-        return sum_single(b, from, x, y, charge, eps2, M, P);                               \
-    }
-SINGLE(0, 0) SINGLE(0, 1) SINGLE(1, 0) SINGLE(1, 1)
-static const SingleSummer SINGLES[2][2] = {{single_00, single_01}, {single_10, single_11}};
-
-/* The sources of `b` on the grid. */
-static inline void to_grid(Buffer *b, double cx, double cy, double steps, double unit) {
-    for (int64_t j = 0; j < b->size; j++) {
-        b->ix[j] = (int32_t)rint((b->x[j] - cx) * steps);
-        b->iy[j] = (int32_t)rint((b->y[j] - cy) * steps);
-        b->iq[j] = (float)(b->q[j] * unit);
-    }
-    for (int64_t j = b->size; j < b->padded; j++) {
-        b->ix[j] = b->iy[j] = 1 << 30; /* far from every particle */
-        b->iq[j] = 0.0f;
-    }
-}
-
-/* `leaf_sums` in single precision; false if a pair is too close for it. */
-static int leaf_sums_single(const Near *f, Buffer *once, Buffer *own, int64_t n, Sum *sums) {
-    double lo[2] = {once->x[0], once->y[0]}, hi[2] = {lo[0], lo[1]}, largest = 0.0;
-    for (const Buffer *b = once; b; b = b == once ? own : NULL)
-        for (int64_t j = 0; j < b->size; j++) {
-            lo[0] = b->x[j] < lo[0] ? b->x[j] : lo[0];
-            hi[0] = b->x[j] > hi[0] ? b->x[j] : hi[0];
-            lo[1] = b->y[j] < lo[1] ? b->y[j] : lo[1];
-            hi[1] = b->y[j] > hi[1] ? b->y[j] : hi[1];
-            largest = fabs(b->q[j]) > largest ? fabs(b->q[j]) : largest;
-        }
-    const double half = 0.5 * fmax(hi[0] - lo[0], hi[1] - lo[1]);
-    if (largest == 0.0) return 0;
-    const double steps = GRID / half, cx = 0.5 * (lo[0] + hi[0]), cy = 0.5 * (lo[1] + hi[1]);
-    const double eps2 = f->eps2 * steps * steps;
-    if (!(steps < 1e150 && eps2 < 1e24 && largest > 1e-150)) return 0;
-    to_grid(once, cx, cy, steps, 1.0 / largest);
-    to_grid(own, cx, cy, steps, 1.0 / largest);
-    memset(once->ifx, 0, sizeof(float) * (size_t)once->padded);
-    memset(once->ify, 0, sizeof(float) * (size_t)once->padded);
-    if (f->potential) memset(once->iphi, 0, sizeof(float) * (size_t)once->padded);
-    const SingleSummer first = SINGLES[1][f->potential], second = SINGLES[0][f->potential];
-    const double to_phi = largest * steps, to_field = to_phi * steps;
-    for (int64_t k = 0; k < n; k++) {
-        const int32_t x = once->ix[k], y = once->iy[k];
-        const Sum a = first(once, k + 1, x, y, once->iq[k], (float)eps2);
-        const Sum b = second(own, 0, x, y, once->iq[k], (float)eps2);
-        if (a.met || b.met) return 0;
-        sums[k] = (Sum){to_phi * (a.phi + b.phi), to_field * (a.fx + b.fx),
-                        to_field * (a.fy + b.fy), 0};
-    }
-    for (int64_t j = 0; j < once->size; j++) {
-        once->fx[j] = to_field * once->ifx[j];
-        once->fy[j] = to_field * once->ify[j];
-        if (f->potential) once->phi[j] = to_phi * once->iphi[j];
-    }
-    return 1;
-}
-#endif
-
 /* What the `n` particles of a leaf, the first sources of `once`, receive (`sums`) and what the
  * sources of `once` do: each of their pairs once, and those with `own` for the leaf alone. */
 static void leaf_sums(const Near *f, Buffer *once, Buffer *own, int64_t n, Sum *sums) {
-#ifndef NEAR_LOGARITHMIC
-    if (f->single && leaf_sums_single(f, once, own, n, sums)) return;
-#endif
     const int zeros = f->eps2 == 0.0;
     const Summer first = SUMMERS[1][f->potential][zeros], second = SUMMERS[0][f->potential][zeros];
     memset(once->fx, 0, sizeof(double) * (size_t)once->padded);
@@ -275,8 +160,8 @@ static void leaf_sums(const Near *f, Buffer *once, Buffer *own, int64_t n, Sum *
     }
 }
 
-static inline void receive(const Near *f, const Buffer *b, int64_t from, int64_t leaf) {
-    const int64_t first = f->start[leaf], n = f->end[leaf] - first;
+static inline void receive(const Near *f, const Buffer *b, int64_t from, Run run) {
+    const int64_t first = run.first, n = run.last - first;
     for (int64_t k = 0; k < n; k++) f->ex[first + k] += b->fx[from + k];
     for (int64_t k = 0; k < n; k++) f->ey[first + k] += b->fy[from + k];
     if (f->potential)
@@ -325,32 +210,47 @@ static int64_t near_field(const Near *f, const int64_t *pairs, int64_t count) {
         const int64_t lo = n_leaves * block / blocks, hi = n_leaves * (block + 1) / blocks;
         Buffer once = {0}, own = {0};
         Sum *sums = NULL;
-        int64_t room = 0;
+        Run *runs = NULL;
+        int64_t *near = NULL, room = 0, most = 0;
         for (int64_t i = lo; i < hi; i++) {
             const int64_t leaf = leaves[i], first = f->start[leaf], n = f->end[leaf] - first;
-            int64_t size = n, self = 0;
-            for (int64_t e = row[leaf]; e < row[leaf + 1]; e++)
-                size += f->end[neighbours[e]] - f->start[neighbours[e]];
-            reserve(&once, size + 5 * LANES);
-            reserve(&own, size + 5 * LANES);
+            const int64_t entries = row[leaf + 1] - row[leaf];
             if (n > room) {
                 free(sums);
                 sums = malloc(sizeof *sums * (size_t)(room = 2 * n));
             }
-            once.size = own.size = 0;
-            append(&once, f, leaf);
-            for (int64_t e = row[leaf]; e < row[leaf + 1]; e++) {
-                const int64_t other = neighbours[e], at = rank[other];
-                if (at == i)
-                    self = 1;
-                else if (at > i && at < hi)
-                    append(&once, f, other);
-                else if (at < lo || at >= hi)
-                    append(&own, f, other);
+            if (entries > most) {
+                most = 2 * entries;
+                free(near);
+                free(runs);
+                near = malloc(sizeof *near * (size_t)most);
+                runs = malloc(sizeof *runs * (size_t)(2 * most + 2));
             }
-            if (!self) continue; /* the pairs hold every leaf with itself */
-            pad(&once, 2 * LANES);
-            pad(&own, 2 * LANES);
+            /* the neighbours in tree order: those that follow each other are one run */
+            int64_t size = n;
+            for (int64_t e = 0; e < entries; e++) {
+                const int64_t other = neighbours[row[leaf] + e], at = rank[other];
+                int64_t k = e;
+                for (; k && near[k - 1] > at; k--) near[k] = near[k - 1];
+                near[k] = at;
+                size += f->end[other] - f->start[other];
+            }
+            Run *both = runs, *alone = runs + most + 1;
+            int64_t n_both = extend(both, 0, first, first + n), n_alone = 0;
+            for (int64_t e = 0; e < entries; e++) {
+                const int64_t at = near[e], from = f->start[leaves[at]], to = f->end[leaves[at]];
+                if (at > i && at < hi)
+                    n_both = extend(both, n_both, from, to);
+                else if (at < lo || at >= hi)
+                    n_alone = extend(alone, n_alone, from, to);
+            }
+            reserve(&once, size + 5 * LANES);
+            reserve(&own, size + 5 * LANES);
+            once.size = own.size = 0;
+            for (int64_t e = 0; e < n_both; e++) append(&once, f, both[e]);
+            for (int64_t e = 0; e < n_alone; e++) append(&own, f, alone[e]);
+            pad(&once);
+            pad(&own);
             leaf_sums(f, &once, &own, n, sums);
             for (int64_t k = 0; k < n; k++) {
                 f->ex[first + k] += sums[k].fx;
@@ -358,15 +258,11 @@ static int64_t near_field(const Near *f, const int64_t *pairs, int64_t count) {
                 if (f->potential) f->phi[first + k] += sums[k].phi;
                 if (sums[k].met) failed = first + k + 1;
             }
-            receive(f, &once, 0, leaf);
-            int64_t j = n;
-            for (int64_t e = row[leaf]; e < row[leaf + 1]; e++) {
-                const int64_t other = neighbours[e];
-                if (rank[other] <= i || rank[other] >= hi) continue;
-                receive(f, &once, j, other);
-                j += f->end[other] - f->start[other];
-            }
+            for (int64_t e = 0, j = 0; e < n_both; j += both[e].last - both[e].first, e++)
+                receive(f, &once, j, both[e]);
         }
+        free(near);
+        free(runs);
         free(once.x);
         free(own.x);
         free(sums);

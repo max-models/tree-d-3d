@@ -35,7 +35,6 @@ def cart_evaluate_host(
     count,
     softening,
     with_potential,
-    single,
     phi,
     field,
     status,

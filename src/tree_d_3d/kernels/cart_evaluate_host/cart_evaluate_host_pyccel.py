@@ -31,7 +31,6 @@ def cart_evaluate_host(
     count: int,
     softening: float,
     with_potential: int,
-    single: int,
     phi: "float[:]",
     field: "float[:,:]",
     status: "int64[:]",
@@ -42,9 +41,7 @@ def cart_evaluate_host(
     are filled in that order. The near field is the softened Coulomb
     kernel over the leaf pairs ``pairs[:count]`` (a leaf with itself once); every
     particle is a target and self-interaction is excluded. With ``with_potential`` 0
-    only ``field`` is meant; ``single`` allows an error of about 1e-7 in the near field
-    (the C version sums it in single precision, this one does not). ``status[0]`` becomes 1 +
-    the tree slot of a particle that met an unsoftened coincident charge.
+    only ``field`` is meant. ``status[0]`` becomes 1 + the tree slot of a particle that met an unsoftened coincident charge.
     """
     n_coef = local.shape[1]
     eps2 = softening * softening
