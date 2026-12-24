@@ -57,6 +57,8 @@ METAL_KERNEL_NAMES = (
 HOST_KERNEL_NAMES = (
     "pair_csr",
     "fmm_m2l_host",
+    "m2l_classes",
+    "fmm_m2l_table_host",
     "quadtree_moments",
     "log_quadtree_moments",
     "evaluate_groups",
