@@ -1405,10 +1405,10 @@ class FlatQuadtree:
         restarting with larger buffers if one overflows.
         """
         x = self._xp
-        if self.square and self.order >= 3:
-            # Cells of one size at exactly `theta`, corner to corner, count as separated:
-            # on squares their error is below that of the closest cells of two sizes.
-            theta *= 1 + 1e-12
+        # Cells of one size, corner to corner, can lie at exactly `theta`; rounding must not
+        # decide. They count as separated only with the translations for squares, whose error
+        # there is below that of the closest cells of two sizes.
+        theta *= 1 + 1e-12 if self.square and self.order >= 3 else 1 - 1e-12
         capacity = np.array([16, 16, 10]) * self.node_count + 64
         while True:
             m2l = x.empty((capacity[0], 2), dtype=np.int64)
@@ -1600,7 +1600,7 @@ class FlatQuadtree:
             self._traversals[theta] = self._traverse(theta)
         m2l, p2p, sizes = self._traversals[theta]
         order = self.order
-        binomial = self._xp.asarray(_binomial_table(2 * order + 1))
+        binomial = self._xp.asarray(self._binomial())
         local_re = self._xp.zeros((count, order + 1))
         local_im = self._xp.zeros((count, order + 1))
         scratch_re = self._xp.empty(2 * order + 2)

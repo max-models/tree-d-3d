@@ -68,6 +68,25 @@ static inline vec inverse_sqrt(vec x, const int zeros) {
 #endif
 }
 
+/* x^(-3/2) to round-off; with `zeros`, 0 where x is 0 */
+static inline vec inverse_cube(vec x, const int zeros) {
+#ifdef __AVX512F__
+    const __m512d a = _mm512_set1_pd(1.5), b = _mm512_set1_pd(1.875), c = _mm512_set1_pd(2.1875);
+    __m512d y = _mm512_rsqrt14_pd((__m512d)x);
+    if (zeros)
+        y = _mm512_maskz_mov_pd(
+            _mm512_cmp_pd_mask((__m512d)x, _mm512_setzero_pd(), _CMP_NEQ_OQ), y);
+    /* y^3 (1 + 3 e / 2 + 15 e^2 / 8 + 35 e^3 / 16), e = 1 - x y^2 */
+    const __m512d y2 = _mm512_mul_pd(y, y), y3 = _mm512_mul_pd(y2, y);
+    const __m512d e = _mm512_fnmadd_pd((__m512d)x, y2, _mm512_set1_pd(1.0));
+    return (vec)_mm512_fmadd_pd(
+        _mm512_mul_pd(y3, e), _mm512_fmadd_pd(_mm512_fmadd_pd(c, e, b), e, a), y3);
+#else
+    const vec y = inverse_sqrt(x, zeros);
+    return y * y * y;
+#endif
+}
+
 /* log(x) for normal x > 0, and 0 where x is 0 (fdlibm's polynomial, about 1 ulp) */
 static inline vec logarithm(vec x) {
     veci some = x != 0.0;

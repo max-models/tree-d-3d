@@ -153,7 +153,7 @@ class TestElectrostaticSimulation:
     def test_init(self):
         sim = self._make_sim()
         assert len(sim.bodies) == 2
-        assert sim.theta == pytest.approx(0.5)
+        assert (sim.theta, sim.order) == (0.71, 8)  # FMM_THETA_ORDER
         assert sim.B_z == pytest.approx(0.0)
 
     def test_total_charge(self):

@@ -33,7 +33,11 @@ _PRECISIONS = ("float32", "float64")
 
 #: Particles per leaf of the FMM's tree on the CPU, the fastest for uniform and clustered
 #: particles.
-FMM_LEAF_CAPACITY = {"log": 64, "coulomb": 48}
+FMM_LEAF_CAPACITY = {"log": 96, "coulomb": 96}
+#: ``(theta, order)`` of the FMM on the CPU. The translations are cheap next to the near
+#: field, so more terms and fewer near cells take less time than ``theta = 0.5`` with order
+#: 18 (log) or 4 (coulomb), and are at least as accurate.
+FMM_THETA_ORDER = {"log": (0.64, 25), "coulomb": (0.71, 8)}
 
 # name -> (axis, sign): a particle is beyond the wall when
 # sign * (coordinate - wall) > 0.
@@ -288,10 +292,12 @@ class ElectrostaticSimulation:
     not the forces. ``method="fmm"`` is the O(N) fast multipole method of
     `FlatQuadtree.fmm`, which ``"auto"`` selects above ``direct_threshold``
     for ``theta < 1`` (for point charges in one process only, and on the GPU
-    in float32 only: otherwise it walks the tree). ``order`` is the expansion order: complex terms for line charges
-    (default 18), the total degree of the Cartesian terms for point charges
-    (default `tree_d_3d.flat_tree.COULOMB_ORDER`); ``leaf_capacity`` defaults
-    to `FMM_LEAF_CAPACITY` for the FMM and 8 otherwise.
+    in float32 only: otherwise it walks the tree). ``order`` is the expansion order: complex
+    terms for line charges, the total degree of the Cartesian terms for point charges. With
+    neither ``theta`` nor ``order`` given, the FMM on the CPU takes both from
+    `FMM_THETA_ORDER`; otherwise ``theta`` defaults to 0.5 and ``order`` to
+    18 (log) or `tree_d_3d.flat_tree.COULOMB_ORDER`.
+    ``leaf_capacity`` defaults to `FMM_LEAF_CAPACITY` for the FMM and 8 otherwise.
 
     Finite-theta forces are not pairwise symmetric: check energy and momentum
     convergence.
@@ -526,7 +532,7 @@ class ElectrostaticSimulation:
         self,
         bodies: Sequence[ChargedBody],
         bounds: Quad,
-        theta: float = 0.5,
+        theta: float | None = None,
         k_e: float = K_E,
         softening: float = 0.0,
         dt: float = 1e-12,
@@ -568,6 +574,16 @@ class ElectrostaticSimulation:
         )
         if method not in _METHODS:
             raise ValueError(f"method must be one of {_METHODS}")
+        if theta is None:
+            theta = 0.5
+            if (
+                order is None
+                and method in ("auto", "fmm")
+                and not symmetric
+                and xp.get_backend() == "numpy"
+                and (kernel == "log" or not collectives.is_parallel(comm))
+            ):
+                theta, order = FMM_THETA_ORDER[kernel]
         if method == "fmm" and not 0 < theta < 1:
             raise ValueError("method='fmm' needs 0 < theta < 1")
         self.kernel = kernel
@@ -1062,7 +1078,6 @@ class ElectrostaticSimulation:
         )
         if method in ("tree", "fmm"):
             self._tree = self._make_tree(self._sources)
-        charged = self._charges != 0
         if method == "fmm":
             # The FMM yields every particle's field at once, fixed ones too; with
             # several ranks they share its work and each keeps its own particles.
@@ -1088,6 +1103,7 @@ class ElectrostaticSimulation:
             self._field_state = self._state_of_fields()
             return self._tree
         self._electric, self._potential = np.zeros((2, n)), np.zeros(n)
+        charged = self._charges != 0
         mobile = charged & (include_fixed | ~self._fixed)
         self._evaluate_targets(np.flatnonzero(mobile))
         self._fixed_fields_done = bool(
@@ -1143,6 +1159,8 @@ class ElectrostaticSimulation:
                 self.B_z,
                 self.dt,
             )
+            if not self._fixed.all():
+                self._field_state = None  # the particles have moved
         self._absorb(start)
         tree = self.compute_fields(include_fixed=False, potential=self._potential_read)
         self._potential_read = False

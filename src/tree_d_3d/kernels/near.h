@@ -100,9 +100,11 @@ sum(Buffer *b, int64_t from, double x, double y, double charge, double eps2, con
         if (logarithmic) {
             u = inverse(r2, zeros);
             if (potential) v = -logarithm(r2);
-        } else {
+        } else if (potential) {
             v = inverse_sqrt(r2, zeros);
             u = v * v * v;
+        } else {
+            u = inverse_cube(r2, zeros);
         }
         const vec w = q * u;
         fx += w * dx;
