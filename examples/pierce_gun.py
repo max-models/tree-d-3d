@@ -47,7 +47,7 @@ Usage::
     python examples/pierce_gun.py [--output examples/output] [--quick]
 
 ``--quick`` uses fewer rays and current values (under a minute); ``--smoke`` is the tiny
-configuration the test suite runs. Needs Plotly (``pip install 'tree-d-3d[examples]'``).
+configuration the test suite runs. Needs Plotly (``uv sync --extra examples``).
 """
 
 from __future__ import annotations

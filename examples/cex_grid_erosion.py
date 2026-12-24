@@ -82,7 +82,7 @@ Usage::
 
 ``--quick`` uses fewer primaries, slow ions and scan points (well under a minute);
 ``--smoke`` is the tiny configuration the test suite runs. Needs Plotly and plasmacoll
-(``pip install 'tree-d-3d[examples]' plasmacoll``).
+(``uv sync --extra examples``).
 """
 
 from __future__ import annotations

@@ -59,9 +59,9 @@ Documentation: <https://max-models.github.io/tree-d-3d/>
 ## Install
 
 ``` bash
-pip install "tree-d-3d @ git+https://github.com/max-models/tree-d-3d"
-pip install "tree-d-3d[gpu] @ git+https://github.com/max-models/tree-d-3d"    # CuPy for CUDA
-pip install "tree-d-3d[metal] @ git+https://github.com/max-models/tree-d-3d"  # MLX for Apple GPUs
+uv pip install "tree-d-3d @ git+https://github.com/max-models/tree-d-3d"
+uv pip install "tree-d-3d[gpu] @ git+https://github.com/max-models/tree-d-3d"    # CuPy for CUDA
+uv pip install "tree-d-3d[metal] @ git+https://github.com/max-models/tree-d-3d"  # MLX for Apple GPUs
 ```
 
 or, for development, with [uv](https://docs.astral.sh/uv/):

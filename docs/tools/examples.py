@@ -393,7 +393,7 @@ def convert_example(script: Path, order: int) -> list[str]:
     body = []
     if info["intro"]:
         body.append(info["intro"])
-    install = 'pip install "tree-d-3d[examples]"'
+    install = "uv sync --extra examples"
     run_line = (
         f"`{info['usage']}`" if info["usage"] else f"`python examples/{script.name}`"
     )

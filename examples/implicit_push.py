@@ -31,7 +31,7 @@ Usage::
     python examples/implicit_push.py [--output examples/output] [--quick]
 
 ``--quick`` uses a smaller cloud and shorter runs (about a minute instead of several).
-Needs Plotly (``pip install 'tree-d-3d[examples]'``).
+Needs Plotly (``uv sync --extra examples``).
 """
 
 from __future__ import annotations

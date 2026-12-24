@@ -38,7 +38,7 @@ Usage::
     python examples/diocotron_instability.py [--output examples/output] [--quick]
 
 ``--quick`` uses fewer particles and a shorter roll-up (about a minute); ``--smoke`` is the
-tiny configuration the test suite runs. Needs Plotly (``pip install 'tree-d-3d[examples]'``).
+tiny configuration the test suite runs. Needs Plotly (``uv sync --extra examples``).
 """
 
 from __future__ import annotations
