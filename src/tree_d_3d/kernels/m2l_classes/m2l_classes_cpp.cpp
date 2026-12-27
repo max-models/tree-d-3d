@@ -44,7 +44,9 @@ extern "C" void m2l_classes(
     const auto numbers_of = [=](int64_t t) { return classes_of(t) + 3 * limit; };
 #pragma omp parallel for schedule(static, 1) reduction(| : full) if (parts > 1)
     for (int64_t t = 0; t < parts; t++) {
-        memset(table_of(t), -1, sizeof *mine * (size_t)(mask + 1));
+        // once per thread: per edge the captures would be read again (a quarter of the time)
+        int64_t *const table = table_of(t), *const own = classes_of(t);
+        memset(table, -1, sizeof *mine * (size_t)(mask + 1));
         for (int64_t dst = cells[t]; dst < cells[t + 1] && !full; dst++)
             for (int64_t e = row_start[dst]; e < row_start[dst + 1]; e++) {
                 const int64_t src = sources[e];
@@ -54,8 +56,7 @@ extern "C" void m2l_classes(
                 const int64_t key[3] = {depth[src] - depth[dst],
                                         (int64_t)floor(dx / h + 0.5),
                                         (int64_t)floor(dy / h + 0.5)};
-                edge_class[e] =
-                    number(key, table_of(t), mask, classes_of(t), &found[t], limit);
+                edge_class[e] = number(key, table, mask, own, &found[t], limit);
                 if (edge_class[e] < 0) {
                     full = 1;
                     break;
@@ -73,9 +74,11 @@ extern "C" void m2l_classes(
     } else {
         counts[0] = n;
 #pragma omp parallel for schedule(static, 1) if (parts > 1)
-        for (int64_t t = 1; t < parts; t++)
+        for (int64_t t = 1; t < parts; t++) {
+            const int64_t *const numbers = numbers_of(t);
             for (int64_t e = row_start[cells[t]]; e < row_start[cells[t + 1]]; e++)
-                edge_class[e] = numbers_of(t)[edge_class[e]];
+                edge_class[e] = numbers[edge_class[e]];
+        }
     }
     free(mine);
     free(found);
