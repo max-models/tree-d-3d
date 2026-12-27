@@ -1,23 +1,20 @@
-/* The C version of the `cart_evaluate_host` kernel: `cart_evaluate_host_pyccel.py` holds the
- * reference and the arguments. The far field takes eight particles of a leaf at a time, the near
- * field (`near.h`) eight sources. */
-#include "../cartesian.h"
-#include "../near.h"
+// The C++ version of the `cart_evaluate_host` kernel: `cart_evaluate_host_pyccel.py` holds the
+// reference and the arguments. The far field takes eight particles of a leaf at a time, the near
+// field (`near.hpp`) eight sources.
+#include "../cartesian.hpp"
+#include "../near.hpp"
 
-void cart_evaluate_host(double *spos, const int64_t *spos_shape, double *scharge,
-                        const int64_t *scharge_shape, int64_t node_count, double *node_center,
-                        const int64_t *node_center_shape, int64_t *node_start,
-                        const int64_t *node_start_shape, int64_t *node_end,
-                        const int64_t *node_end_shape, int64_t *node_child,
-                        const int64_t *node_child_shape, double *local,
-                        const int64_t *local_shape, int64_t *mono_parent,
-                        const int64_t *mono_parent_shape, int64_t *mono_dir,
-                        const int64_t *mono_dir_shape, int64_t *ex, const int64_t *ex_shape,
-                        int64_t *ey, const int64_t *ey_shape, int64_t *grad,
-                        const int64_t *grad_shape, int64_t *pairs, const int64_t *pairs_shape,
-                        int64_t count, double softening, int64_t with_potential, double *phi,
-                        const int64_t *phi_shape, double *field, const int64_t *field_shape,
-                        int64_t *status, const int64_t *status_shape) {
+extern "C" void cart_evaluate_host(
+    double *spos, const int64_t *spos_shape, double *scharge, const int64_t *scharge_shape,
+    int64_t node_count, double *node_center, const int64_t *node_center_shape,
+    int64_t *node_start, const int64_t *node_start_shape, int64_t *node_end,
+    const int64_t *node_end_shape, int64_t *node_child, const int64_t *node_child_shape,
+    double *local, const int64_t *local_shape, int64_t *mono_parent,
+    const int64_t *mono_parent_shape, int64_t *mono_dir, const int64_t *mono_dir_shape,
+    int64_t *ex, const int64_t *ex_shape, int64_t *ey, const int64_t *ey_shape, int64_t *grad,
+    const int64_t *grad_shape, int64_t *pairs, const int64_t *pairs_shape, int64_t count,
+    double softening, int64_t with_potential, double *phi, const int64_t *phi_shape,
+    double *field, const int64_t *field_shape, int64_t *status, const int64_t *status_shape) {
     const int64_t size = local_shape[1];
     const double *x = spos, *y = spos + spos_shape[1];
     double *field_x = field, *field_y = field + field_shape[1];
@@ -52,7 +49,7 @@ void cart_evaluate_host(double *spos, const int64_t *spos_shape, double *scharge
                 }
                 vec p0 = splat(0.0), p1 = p0, gx0 = p0, gx1 = p0, gy0 = p0, gy1 = p0;
                 for (int64_t a = 0; a < row; a++) {
-                    vec s0 = splat(0.0), s1 = s0, d0 = s0, d1 = s0; /* sum over b, and its d/dy */
+                    vec s0 = splat(0.0), s1 = s0, d0 = s0, d1 = s0;  // sum over b, and its d/dy
                     for (int64_t b = 0; a + b < row; b++) {
                         const vec coef = splat(c[a * row + b]);
                         s0 += coef * py[2 * b];
@@ -78,10 +75,19 @@ void cart_evaluate_host(double *spos, const int64_t *spos_shape, double *scharge
             }
         }
     }
-    const Near near = {.nodes = node_count, .start = node_start, .end = node_end,
-                       .child = node_child, .x = x, .y = y, .q = scharge, .phi = phi,
-                       .ex = field_x, .ey = field_y, .eps2 = softening * softening,
-                       .potential = with_potential != 0};
-    const int64_t failed = near_field(&near, pairs, count);
+    Near near = {};
+    near.nodes = node_count;
+    near.start = node_start;
+    near.end = node_end;
+    near.child = node_child;
+    near.x = x;
+    near.y = y;
+    near.q = scharge;
+    near.phi = phi;
+    near.ex = field_x;
+    near.ey = field_y;
+    near.eps2 = softening * softening;
+    near.potential = with_potential != 0;
+    const int64_t failed = near_field<0>(&near, pairs, count);
     if (failed) status[0] = failed;
 }

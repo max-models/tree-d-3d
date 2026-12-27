@@ -1,16 +1,15 @@
-/* The C version of the `cart_downward` kernel: `cart_downward_pyccel.py` holds the reference
- * and the arguments. The children of two cells are shifted to together. */
-#include "../host.h"
+// The C++ version of the `cart_downward` kernel: `cart_downward_pyccel.py` holds the reference
+// and the arguments. The children of two cells are shifted to together.
+#include "../host.hpp"
 
-void cart_downward(int64_t *levels, const int64_t *levels_shape, double *node_center,
-                   const int64_t *node_center_shape, int64_t *node_child,
-                   const int64_t *node_child_shape, int64_t *mono_parent,
-                   const int64_t *mono_parent_shape, int64_t *mono_dir,
-                   const int64_t *mono_dir_shape, int64_t *shift, const int64_t *shift_shape,
-                   double *shift_coef, const int64_t *shift_coef_shape, double *local,
-                   const int64_t *local_shape) {
+extern "C" void cart_downward(
+    int64_t *levels, const int64_t *levels_shape, double *node_center,
+    const int64_t *node_center_shape, int64_t *node_child, const int64_t *node_child_shape,
+    int64_t *mono_parent, const int64_t *mono_parent_shape, int64_t *mono_dir,
+    const int64_t *mono_dir_shape, int64_t *shift, const int64_t *shift_shape, double *shift_coef,
+    const int64_t *shift_coef_shape, double *local, const int64_t *local_shape) {
     const int64_t size = local_shape[1], terms = shift_shape[0];
-    int64_t *parents = malloc(sizeof *parents * (size_t)(levels[levels_shape[0] - 1] + 1));
+    int64_t *parents = allocate<int64_t>(levels[levels_shape[0] - 1] + 1);
     for (int64_t level = 0; level < levels_shape[0] - 2; level++) {
         const int64_t n_parents =
             splitting(node_child, levels[level], levels[level + 1], parents);
@@ -27,7 +26,7 @@ void cart_downward(int64_t *levels, const int64_t *levels_shape, double *node_ce
                                  node_center[2 * parents[p + c / 4] + axis];
             mono[0] = splat(1.0);
             for (int64_t i = 0; i < size; i++) {
-                from[i] = (vec){a[i], a[i], a[i], a[i], b[i], b[i], b[i], b[i]};
+                from[i] = vec{a[i], a[i], a[i], a[i], b[i], b[i], b[i], b[i]};
                 sum[i] = splat(0.0);
                 if (i) mono[i] = mono[mono_parent[i]] * u[mono_dir[i] != 0];
             }

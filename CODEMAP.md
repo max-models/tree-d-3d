@@ -106,10 +106,10 @@ rules/                 branch rule sets (JSON)
 **Kernels.** Each folder `kernels/<name>/` has `kernel = KERNEL_PACKAGE.from_folder(__name__)`
 (a `cunumpy.kernels.KernelPackage("tree-d-3d")`). Calling the kernel runs the CUDA version on
 CuPy arrays (compiled with NVRTC, includes `barnes_hut.cuh`) and the Pyccel version on NumPy
-arrays, compiled on first use and cached; where there is a `_c.c` it runs instead (compiled
-with `-march=native`; `host.h` has the vectors and the reciprocal roots, `near.h` the near
-field that takes every pair once, `cartesian.h` the Coulomb expansions of a leaf), and
-`kernels/tests/test_c_kernels.py` compares it with the Pyccel one call by call; without Pyccel (Pyodide) the `_numpy.py` version.
+arrays, compiled on first use and cached; where there is a `_cpp.cpp` it runs instead (compiled
+with `-march=native`; `host.hpp` has the vectors and the reciprocal roots, `near.hpp` the near
+field that takes every pair once, `cartesian.hpp` the Coulomb expansions of a leaf), and
+`kernels/tests/test_cpp_kernels.py` compares it with the Pyccel one call by call; without Pyccel (Pyodide) the `_numpy.py` version.
 `_kernels(compiled)` in `kernels/__init__.py` returns them as a namespace; `compiled=False`
 gives the plain-Python reference versions (tests). `KERNEL_NAMES` have a CUDA
 version, `HOST_KERNEL_NAMES` have none, and `METAL_KERNEL_NAMES` have a Metal one. Kernels report failures in a

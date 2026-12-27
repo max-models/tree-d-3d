@@ -1,17 +1,15 @@
-/* The C version of the `fmm_downward` kernel: `fmm_downward_pyccel.py` holds the reference and
- * the arguments. The children of two cells are shifted to together. */
-#include "../host.h"
+// The C++ version of the `fmm_downward` kernel: `fmm_downward_pyccel.py` holds the reference and
+// the arguments. The children of two cells are shifted to together.
+#include "../host.hpp"
 
-void fmm_downward(int64_t first_node, int64_t last_node, double *node_center,
-                  const int64_t *node_center_shape, int64_t *node_child,
-                  const int64_t *node_child_shape, double *binomial,
-                  const int64_t *binomial_shape, double *power_re,
-                  const int64_t *power_re_shape, double *power_im,
-                  const int64_t *power_im_shape, double *local_re,
-                  const int64_t *local_re_shape, double *local_im,
-                  const int64_t *local_im_shape) {
+extern "C" void fmm_downward(
+    int64_t first_node, int64_t last_node, double *node_center, const int64_t *node_center_shape,
+    int64_t *node_child, const int64_t *node_child_shape, double *binomial,
+    const int64_t *binomial_shape, double *power_re, const int64_t *power_re_shape,
+    double *power_im, const int64_t *power_im_shape, double *local_re,
+    const int64_t *local_re_shape, double *local_im, const int64_t *local_im_shape) {
     const int64_t size = local_re_shape[1];
-    int64_t *parents = malloc(sizeof *parents * (size_t)(last_node - first_node + 1));
+    int64_t *parents = allocate<int64_t>(last_node - first_node + 1);
     const int64_t n_parents = splitting(node_child, first_node, last_node, parents);
 #pragma omp parallel for schedule(static) if (n_parents > 16)
     for (int64_t p = 0; p < n_parents; p += 2) {
@@ -28,8 +26,8 @@ void fmm_downward(int64_t first_node, int64_t last_node, double *node_center,
         for (int64_t l = 0; l < size; l++) {
             const double ar = local_re[a + l], cr = local_re[b + l];
             const double ai = local_im[a + l], ci = local_im[b + l];
-            br[l] = (vec){ar, ar, ar, ar, cr, cr, cr, cr};
-            bi[l] = (vec){ai, ai, ai, ai, ci, ci, ci, ci};
+            br[l] = vec{ar, ar, ar, ar, cr, cr, cr, cr};
+            bi[l] = vec{ai, ai, ai, ai, ci, ci, ci, ci};
         }
         for (int64_t i = 0; i + 1 < size; i++)
             for (int64_t l = size - 2; l >= i; l--) {

@@ -1,4 +1,4 @@
-"""The C versions of the host kernels against the Pyccel ones, call by call."""
+"""The C++ versions of the host kernels against the Pyccel ones, call by call."""
 
 from __future__ import annotations
 
@@ -7,12 +7,13 @@ import inspect
 import cunumpy as xp
 import numpy as np
 import pytest
+from cunumpy.kernel_testing import emulation_compiler
 
 from tree_d_3d import FlatQuadtree, Quad, flat_tree
 from tree_d_3d.kernels import HOST_KERNEL_NAMES, KERNEL_NAMES, KERNELS
 
-if not KERNELS["fmm_traverse"].host_kernel.kernel.available("c"):
-    pytest.skip("the C kernels do not compile here", allow_module_level=True)
+if emulation_compiler() is None:  # a failed build is a failure, not a skip
+    pytest.skip("no C++ compiler here", allow_module_level=True)
 
 COMMON = {"quadtree_build", "fmm_traverse", "pair_csr", "m2l_classes"}
 CALLED = {
@@ -32,7 +33,7 @@ CALLED = {
         "cart_evaluate_host",
     },
 }
-WITH_C = CALLED["log"] | CALLED["coulomb"]
+WITH_CPP = CALLED["log"] | CALLED["coulomb"]
 #: arrays that only hold intermediate results
 SCRATCH: dict[str, set[str]] = {
     "quadtree_build": {
@@ -65,7 +66,7 @@ def _compare(name, args, tolerance):
     kernel = KERNELS[name].host_kernel.kernel
     names = list(inspect.signature(kernel.python).parameters)
     results = []
-    for version in ("c", "pyccel"):
+    for version in ("cpp", "pyccel"):
         copy = [a.copy() if isinstance(a, np.ndarray) else a for a in args]
         kernel.get(version)(*copy)
         results.append(copy)
@@ -114,7 +115,7 @@ def test_every_call_of_the_fmm(monkeypatch, kernel, order, softening, potential)
         class Recorder:
             def __getattr__(self, name):
                 call = getattr(kernels, name)
-                if name not in WITH_C:
+                if name not in WITH_CPP:
                     return call
 
                 def run(*args, **options):
@@ -138,13 +139,14 @@ def test_every_call_of_the_fmm(monkeypatch, kernel, order, softening, potential)
     assert seen >= CALLED[kernel]
 
 
-def test_no_c_kernel_is_left_out():
+def test_no_cpp_kernel_is_left_out():
     found = set()
     for name in (*HOST_KERNEL_NAMES, *KERNEL_NAMES):
         host = getattr(KERNELS[name], "host_kernel", None)
-        if host is not None and "c" in host.kernel.names:
+        if host is not None and "cpp" in host.kernel.names:
             found.add(name)
-    assert found == WITH_C
+            assert host.kernel.available("cpp"), (name, host.kernel.errors)
+    assert found == WITH_CPP
 
 
 @pytest.mark.parametrize("kernel", ["log", "coulomb"])

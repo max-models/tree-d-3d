@@ -1,25 +1,22 @@
-/* The C version of the `cart_moments_upward` kernel: `cart_moments_upward_pyccel.py` holds the
- * reference and the arguments. A leaf takes sixteen particles at a time; the shifts to the
- * parents take the children of two cells together. */
-#include "../cartesian.h"
+// The C++ version of the `cart_moments_upward` kernel: `cart_moments_upward_pyccel.py` holds the
+// reference and the arguments. A leaf takes sixteen particles at a time; the shifts to the
+// parents take the children of two cells together.
+#include "../cartesian.hpp"
 
-void cart_moments_upward(double *pos, const int64_t *pos_shape, double *charge,
-                         const int64_t *charge_shape, int64_t *perm, const int64_t *perm_shape,
-                         int64_t *levels, const int64_t *levels_shape, double *node_center,
-                         const int64_t *node_center_shape, int64_t *node_start,
-                         const int64_t *node_start_shape, int64_t *node_end,
-                         const int64_t *node_end_shape, int64_t *node_child,
-                         const int64_t *node_child_shape, int64_t *mono_parent,
-                         const int64_t *mono_parent_shape, int64_t *mono_dir,
-                         const int64_t *mono_dir_shape, int64_t *shift,
-                         const int64_t *shift_shape, double *shift_coef,
-                         const int64_t *shift_coef_shape, double *moments,
-                         const int64_t *moments_shape) {
+extern "C" void cart_moments_upward(
+    double *pos, const int64_t *pos_shape, double *charge, const int64_t *charge_shape,
+    int64_t *perm, const int64_t *perm_shape, int64_t *levels, const int64_t *levels_shape,
+    double *node_center, const int64_t *node_center_shape, int64_t *node_start,
+    const int64_t *node_start_shape, int64_t *node_end, const int64_t *node_end_shape,
+    int64_t *node_child, const int64_t *node_child_shape, int64_t *mono_parent,
+    const int64_t *mono_parent_shape, int64_t *mono_dir, const int64_t *mono_dir_shape,
+    int64_t *shift, const int64_t *shift_shape, double *shift_coef,
+    const int64_t *shift_coef_shape, double *moments, const int64_t *moments_shape) {
     const int64_t size = moments_shape[1], nodes = levels[levels_shape[0] - 1];
     const int64_t terms = shift_shape[0];
     const double *x = pos, *y = pos + pos_shape[1];
-    int64_t *parents = malloc(sizeof *parents * (size_t)nodes);
-    /* the exponents of the coefficients, from their parents */
+    int64_t *parents = allocate<int64_t>(nodes);
+    // the exponents of the coefficients, from their parents
     int64_t ex[size], ey[size];
     ex[0] = ey[0] = 0;
     for (int64_t i = 1; i < size; i++) {
@@ -74,7 +71,8 @@ void cart_moments_upward(double *pos, const int64_t *pos_shape, double *charge,
                 if (i) mono[i] = mono[mono_parent[i]] * u[mono_dir[i] != 0];
             }
             for (int64_t t = 0; t < terms; t++)
-                sum[shift[3 * t]] += shift_coef[t] * child[shift[3 * t + 1]] * mono[shift[3 * t + 2]];
+                sum[shift[3 * t]] +=
+                    shift_coef[t] * child[shift[3 * t + 1]] * mono[shift[3 * t + 2]];
             for (int64_t part = 0; part <= two; part++)
                 for (int64_t i = 0; i < size; i++)
                     moments[parents[p + part] * size + i] =

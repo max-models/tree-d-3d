@@ -16,7 +16,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `ChargedBody` accepting a `z` coordinate and `z` absorbing walls.
 - The example `coulomb_explosion_3d.py`: a uniform ball of ions against the exact solution of
   its expansion, with the tree walk, the FMM and the direct sum on the octree.
-- C versions of the CPU kernels of the FMM (`<kernel>_c.c`, vectorised and threaded; the Pyccel
+- C++ versions of the CPU kernels of the FMM (`<kernel>_cpp.cpp`, vectorised and threaded; the Pyccel
   versions are their references in the tests), and the kernels `kick_drift`, `kick_forces`,
   `to_tree_order`, `from_tree_order` and `cart_m2l_table_host`. The near field takes every
   pair once, the Coulomb translations are tabulated by cell-pair class, matrices of mirrored
