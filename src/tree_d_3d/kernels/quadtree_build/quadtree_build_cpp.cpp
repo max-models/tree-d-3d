@@ -1,25 +1,25 @@
-/* The C version of the `quadtree_build` kernel: `quadtree_build_pyccel.py` holds the reference
- * and the arguments. A round takes the splitting cells of a level down by up to three levels
- * at once: it counts their particles in the 4^k cells below, splits the cells from the counts,
- * and moves every particle once, from one buffer into the other. The cells are cut into pieces
- * that the threads count and move independently. The tree is the same. */
-#include "../host.h"
+// The C++ version of the `quadtree_build` kernel: `quadtree_build_pyccel.py` holds the reference
+// and the arguments. A round takes the splitting cells of a level down by up to three levels
+// at once: it counts their particles in the 4^k cells below, splits the cells from the counts,
+// and moves every particle once, from one buffer into the other. The cells are cut into pieces
+// that the threads count and move independently. The tree is the same.
+#include "../host.hpp"
 
 typedef struct {
     double *x, *y;
     int64_t *perm;
 } Run;
 
-/* A piece of the particles of splitting cell `cell` (its place among them). */
+// A piece of the particles of splitting cell `cell` (its place among them).
 typedef struct {
     int64_t cell, first, last;
 } Piece;
 
-/* The cell `depth` levels below the one at `(cx, cy)` that holds each particle: two bits per
- * level, 0..3 for upper left, upper right, lower left, lower right. */
+// The cell `depth` levels below the one at `(cx, cy)` that holds each particle: two bits per
+// level, 0..3 for upper left, upper right, lower left, lower right.
 static inline __attribute__((always_inline)) void
-locate(const double *restrict x, const double *restrict y, int64_t n, double cx, double cy,
-       double half, const int depth, unsigned char *restrict code) {
+locate(const double *__restrict x, const double *__restrict y, int64_t n, double cx, double cy,
+       double half, const int depth, unsigned char *__restrict code) {
     for (int64_t k = 0; k < n; k++) {
         double px = cx, py = cy, h = half;
         int64_t path = 0;
@@ -34,32 +34,29 @@ locate(const double *restrict x, const double *restrict y, int64_t n, double cx,
     }
 }
 
-void quadtree_build(double *sorted_pos, const int64_t *sorted_pos_shape, int64_t leaf_capacity,
-                    int64_t max_depth, double *node_center, const int64_t *node_center_shape,
-                    double *node_half, const int64_t *node_half_shape, int64_t *node_start,
-                    const int64_t *node_start_shape, int64_t *node_end,
-                    const int64_t *node_end_shape, int64_t *node_child,
-                    const int64_t *node_child_shape, int64_t *node_depth,
-                    const int64_t *node_depth_shape, int64_t *perm, const int64_t *perm_shape,
-                    int64_t *levels, const int64_t *levels_shape, int64_t *slot_node,
-                    const int64_t *slot_node_shape, int64_t *quadrant,
-                    const int64_t *quadrant_shape, int64_t *cursor,
-                    const int64_t *cursor_shape, double *new_sorted_pos,
-                    const int64_t *new_sorted_pos_shape, int64_t *new_perm,
-                    const int64_t *new_perm_shape, int64_t *new_slot_node,
-                    const int64_t *new_slot_node_shape, int64_t *sizes,
-                    const int64_t *sizes_shape) {
+extern "C" void quadtree_build(
+    double *sorted_pos, const int64_t *sorted_pos_shape, int64_t leaf_capacity, int64_t max_depth,
+    double *node_center, const int64_t *node_center_shape, double *node_half,
+    const int64_t *node_half_shape, int64_t *node_start, const int64_t *node_start_shape,
+    int64_t *node_end, const int64_t *node_end_shape, int64_t *node_child,
+    const int64_t *node_child_shape, int64_t *node_depth, const int64_t *node_depth_shape,
+    int64_t *perm, const int64_t *perm_shape, int64_t *levels, const int64_t *levels_shape,
+    int64_t *slot_node, const int64_t *slot_node_shape, int64_t *quadrant,
+    const int64_t *quadrant_shape, int64_t *cursor, const int64_t *cursor_shape,
+    double *new_sorted_pos, const int64_t *new_sorted_pos_shape, int64_t *new_perm,
+    const int64_t *new_perm_shape, int64_t *new_slot_node, const int64_t *new_slot_node_shape,
+    int64_t *sizes, const int64_t *sizes_shape) {
     const int64_t n = perm_shape[0], capacity = cursor_shape[0];
     const int64_t grain = n / (4 * threads()) + 4096;
     const Run home = {sorted_pos, sorted_pos + sorted_pos_shape[1], perm};
     const Run away = {new_sorted_pos, new_sorted_pos + new_sorted_pos_shape[1], new_perm};
-    unsigned char *code = malloc((size_t)n + 1);
-    /* per cell of a level: its splitting ancestor of the round and the path from there */
-    int64_t *origin = malloc(sizeof *origin * (size_t)capacity);
-    int64_t *path = malloc(sizeof *path * (size_t)capacity);
-    int64_t *split = malloc(sizeof *split * (size_t)capacity);
-    Piece *pieces = NULL;
-    int64_t *counts = NULL, *below = NULL;
+    unsigned char *code = allocate<unsigned char>(n + 1);
+    // per cell of a level: its splitting ancestor of the round and the path from there
+    int64_t *origin = allocate<int64_t>(capacity);
+    int64_t *path = allocate<int64_t>(capacity);
+    int64_t *split = allocate<int64_t>(capacity);
+    Piece *pieces = nullptr;
+    int64_t *counts = nullptr, *below = nullptr;
 #pragma omp parallel for schedule(static)
     for (int64_t k = 0; k < n; k++) perm[k] = k;
     node_start[0] = 0;
@@ -69,14 +66,15 @@ void quadtree_build(double *sorted_pos, const int64_t *sorted_pos_shape, int64_t
     levels[1] = 1;
     int64_t n_levels = 1, lo = 0, hi = 1;
     sizes[2] = 0;
-#define SPLITS(node)                                                                        \
-    (node_end[node] - node_start[node] > leaf_capacity && node_depth[node] < max_depth)
+    const auto splits = [=](int64_t node) {
+        return node_end[node] - node_start[node] > leaf_capacity && node_depth[node] < max_depth;
+    };
     for (int round = 0;; round++) {
         const Run *from = round % 2 ? &away : &home, *to = round % 2 ? &home : &away;
         int64_t n_split = 0, inside = 0, n_pieces = 0;
         for (int64_t node = lo; node < hi; node++) {
             node_child[node] = -1;
-            if (!SPLITS(node)) continue;
+            if (!splits(node)) continue;
             split[n_split++] = node;
             inside += node_end[node] - node_start[node];
             n_pieces += (node_end[node] - node_start[node]) / grain + 1;
@@ -90,16 +88,16 @@ void quadtree_build(double *sorted_pos, const int64_t *sorted_pos_shape, int64_t
         free(pieces);
         free(counts);
         free(below);
-        pieces = malloc(sizeof *pieces * (size_t)n_pieces);
-        counts = calloc((size_t)(n_pieces * bins), sizeof *counts);
-        below = calloc((size_t)(n_split * (bins + 1)), sizeof *below);
+        pieces = allocate<Piece>(n_pieces);
+        counts = zeros<int64_t>(n_pieces * bins);
+        below = zeros<int64_t>(n_split * (bins + 1));
         n_pieces = 0;
         for (int64_t c = 0; c < n_split; c++) {
             const int64_t start = node_start[split[c]], size = node_end[split[c]] - start;
             const int64_t parts = size / grain + 1;
             for (int64_t t = 0; t < parts; t++)
                 pieces[n_pieces++] =
-                    (Piece){c, start + size * t / parts, start + size * (t + 1) / parts};
+                    Piece{c, start + size * t / parts, start + size * (t + 1) / parts};
         }
 #pragma omp parallel for schedule(dynamic, 1 + n_pieces / 256) if (n > 4096)
         for (int64_t p = 0; p < n_pieces; p++) {
@@ -114,10 +112,10 @@ void quadtree_build(double *sorted_pos, const int64_t *sorted_pos_shape, int64_t
                 locate(x, y, size, cx, cy, half, 2, code + first);
             else
                 locate(x, y, size, cx, cy, half, 3, code + first);
-            int64_t *restrict bin = counts + p * bins;
+            int64_t *__restrict bin = counts + p * bins;
             for (int64_t k = first; k < piece.last; k++) bin[code[k]]++;
         }
-        /* below[c][b]: the particles of cell c before bin b */
+        // below[c][b]: the particles of cell c before bin b
         for (int64_t p = 0; p < n_pieces; p++)
             for (int64_t b = 0; b < bins; b++)
                 below[pieces[p].cell * (bins + 1) + b + 1] += counts[p * bins + b];
@@ -127,14 +125,14 @@ void quadtree_build(double *sorted_pos, const int64_t *sorted_pos_shape, int64_t
             origin[split[c]] = c;
             path[split[c]] = 0;
         }
-        /* the cells of the round, level by level */
+        // the cells of the round, level by level
         const int64_t made = hi;
         for (int d = 0; d < depth && lo < hi; d++) {
             int64_t next = hi;
-            const int64_t width = bins >> (2 * (d + 1)); /* bins in a child */
+            const int64_t width = bins >> (2 * (d + 1));  // bins in a child
             for (int64_t node = lo; node < hi; node++) {
                 node_child[node] = -1;
-                if (!SPLITS(node)) continue;
+                if (!splits(node)) continue;
                 if (next + 4 > capacity) {
                     sizes[2] = 1;
                     goto done;
@@ -158,7 +156,7 @@ void quadtree_build(double *sorted_pos, const int64_t *sorted_pos_shape, int64_t
                 }
                 next += 4;
             }
-            if (next == hi) { /* nothing splits any more */
+            if (next == hi) {  // nothing splits any more
                 lo = hi;
                 break;
             }
@@ -166,8 +164,8 @@ void quadtree_build(double *sorted_pos, const int64_t *sorted_pos_shape, int64_t
             hi = next;
             levels[++n_levels] = hi;
         }
-        /* The bins of a leaf above the last level are one, so that its particles keep their
-         * order: `below` becomes the bin that every bin counts for. */
+        // The bins of a leaf above the last level are one, so that its particles keep their
+        // order: `below` becomes the bin that every bin counts for.
         for (int64_t c = 0; c < n_split; c++)
             for (int64_t b = 0; b < bins; b++) below[c * (bins + 1) + b] = b;
         for (int64_t node = made; node < lo; node++) {
@@ -176,7 +174,7 @@ void quadtree_build(double *sorted_pos, const int64_t *sorted_pos_shape, int64_t
             int64_t *bin = below + origin[node] * (bins + 1) + path[node] * width;
             for (int64_t b = 0; b < width; b++) bin[b] = path[node] * width;
         }
-        /* from counts to the slots where every piece writes */
+        // from counts to the slots where every piece writes
         for (int64_t p = 0, q; p < n_pieces; p = q) {
             const int64_t c = pieces[p].cell, *bin = below + c * (bins + 1);
             for (q = p; q < n_pieces && pieces[q].cell == c; q++)
@@ -196,8 +194,8 @@ void quadtree_build(double *sorted_pos, const int64_t *sorted_pos_shape, int64_t
         {
 #pragma omp for schedule(dynamic, 1 + n_pieces / 256)
             for (int64_t p = 0; p < n_pieces; p++) {
-                const int64_t *restrict bin = below + pieces[p].cell * (bins + 1);
-                int64_t *restrict slots = counts + p * bins;
+                const int64_t *__restrict bin = below + pieces[p].cell * (bins + 1);
+                int64_t *__restrict slots = counts + p * bins;
                 for (int64_t k = pieces[p].first; k < pieces[p].last; k++) {
                     const int64_t slot = slots[bin[code[k]]]++;
                     to->x[slot] = from->x[k];
@@ -205,12 +203,12 @@ void quadtree_build(double *sorted_pos, const int64_t *sorted_pos_shape, int64_t
                     to->perm[slot] = from->perm[k];
                 }
             }
-            if (to == &away) /* the finished leaves belong in the output arrays */
+            if (to == &away)  // the finished leaves belong in the output arrays
 #pragma omp for schedule(static)
                 for (int64_t node = made; node < hi; node++) {
                     const int64_t start = node_start[node];
                     const size_t size = (size_t)(node_end[node] - start);
-                    if (!size || node_child[node] >= 0 || SPLITS(node)) continue;
+                    if (!size || node_child[node] >= 0 || splits(node)) continue;
                     memcpy(home.x + start, away.x + start, size * sizeof(double));
                     memcpy(home.y + start, away.y + start, size * sizeof(double));
                     memcpy(perm + start, new_perm + start, size * sizeof(int64_t));

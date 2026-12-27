@@ -1,22 +1,20 @@
-/* The C version of the `log_moments_upward` kernel: `log_moments_upward_pyccel.py` holds the
- * reference and the arguments. A leaf takes eight particles at a time; the shifts to the
- * parents take the children of two cells together. */
-#include "../host.h"
+// The C++ version of the `log_moments_upward` kernel: `log_moments_upward_pyccel.py` holds the
+// reference and the arguments. A leaf takes eight particles at a time; the shifts to the
+// parents take the children of two cells together.
+#include "../host.hpp"
 
-void log_moments_upward(double *pos, const int64_t *pos_shape, double *charge,
-                        const int64_t *charge_shape, int64_t *perm, const int64_t *perm_shape,
-                        int64_t *levels, const int64_t *levels_shape, double *node_center,
-                        const int64_t *node_center_shape, int64_t *node_start,
-                        const int64_t *node_start_shape, int64_t *node_end,
-                        const int64_t *node_end_shape, int64_t *node_child,
-                        const int64_t *node_child_shape, double *binomial,
-                        const int64_t *binomial_shape, double *node_qabs,
-                        const int64_t *node_qabs_shape, double *moment_re,
-                        const int64_t *moment_re_shape, double *moment_im,
-                        const int64_t *moment_im_shape) {
+extern "C" void log_moments_upward(
+    double *pos, const int64_t *pos_shape, double *charge, const int64_t *charge_shape,
+    int64_t *perm, const int64_t *perm_shape, int64_t *levels, const int64_t *levels_shape,
+    double *node_center, const int64_t *node_center_shape, int64_t *node_start,
+    const int64_t *node_start_shape, int64_t *node_end, const int64_t *node_end_shape,
+    int64_t *node_child, const int64_t *node_child_shape, double *binomial,
+    const int64_t *binomial_shape, double *node_qabs, const int64_t *node_qabs_shape,
+    double *moment_re, const int64_t *moment_re_shape, double *moment_im,
+    const int64_t *moment_im_shape) {
     const int64_t size = moment_re_shape[1], nodes = levels[levels_shape[0] - 1];
     const double *x = pos, *y = pos + pos_shape[1];
-    int64_t *parents = malloc(sizeof *parents * (size_t)nodes);
+    int64_t *parents = allocate<int64_t>(nodes);
 #pragma omp parallel
     {
         vec sr[size], si[size];
@@ -74,7 +72,7 @@ void log_moments_upward(double *pos, const int64_t *pos_shape, double *charge,
                 ar[n] = load(re);
                 ai[n] = load(im);
             }
-            /* pass i turns sum q u^(n - i) (u + s)^i into the next i, for every n > i */
+            // pass i turns sum q u^(n - i) (u + s)^i into the next i, for every n > i
             for (int64_t i = 0; i + 1 < size; i++)
                 for (int64_t n = size - 1; n > i; n--) {
                     ar[n] += sx * ar[n - 1] - sy * ai[n - 1];

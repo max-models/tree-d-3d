@@ -34,7 +34,7 @@ def cart_m2l_table_host(
     As `cart_m2l_host`, with ``t = c_dst - c_src`` from the class of the pair
     (`m2l_classes`): (depth of the source minus that of the destination, x and y offsets in
     half-widths of the smaller cell), the half-width of a cell at ``depth`` ``d`` being
-    ``root_half / 2^d``. So opposite pairs have exactly opposite ``t``. The C version
+    ``root_half / 2^d``. So opposite pairs have exactly opposite ``t``. The C++ version
     tabulates the matrix of every class and depth once.
     """
     n_coef = moments.shape[1]

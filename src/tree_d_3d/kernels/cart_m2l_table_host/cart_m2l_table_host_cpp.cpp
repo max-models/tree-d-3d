@@ -1,14 +1,14 @@
-/* The C version of the `cart_m2l_table_host` kernel: `cart_m2l_table_host_pyccel.py` holds the
- * reference and the arguments. The offsets of the classes are mirror images of those with
- * `x >= y >= 0`, and so are their matrices: with the coefficients `(a, b)` swapped to `(b, a)`
- * where `|y| > |x|`, and signs `(-1)^a` and `(-1)^b` for negative `x` and `y`. So a matrix is
- * tabulated per depth for one offset out of eight, which fits the first cache, and a cell sums
- * its partners by mirror image. */
-#include "../host.h"
+// The C++ version of the `cart_m2l_table_host` kernel: `cart_m2l_table_host_pyccel.py` holds the
+// reference and the arguments. The offsets of the classes are mirror images of those with
+// `x >= y >= 0`, and so are their matrices: with the coefficients `(a, b)` swapped to `(b, a)`
+// where `|y| > |x|`, and signs `(-1)^a` and `(-1)^b` for negative `x` and `y`. So a matrix is
+// tabulated per depth for one offset out of eight, which fits the first cache, and a cell sums
+// its partners by mirror image.
+#include "../host.hpp"
 
-/* The matrices `todo[:8]` (class, depth of the destination). Eight rows at a time, `block`,
- * lie together without the columns after their last nonzero one: `length` numbers in all, those
- * of block `i` from `offset[i]` on. */
+// The matrices `todo[:8]` (class, depth of the destination). Eight rows at a time, `block`,
+// lie together without the columns after their last nonzero one: `length` numbers in all, those
+// of block `i` from `offset[i]` on.
 static void tabulate(const int64_t *todo, int64_t count, const int64_t *classes,
                      double root_half, double eps2, int64_t size, int64_t length,
                      const int64_t *offset, const int64_t *ex, const int64_t *ey, const int64_t *rec,
@@ -42,12 +42,12 @@ static void tabulate(const int64_t *todo, int64_t count, const int64_t *classes,
     }
 }
 
-/* The eight mirror images: bit 0 swaps x and y, bits 1 and 2 are the signs of x and y. */
+// The eight mirror images: bit 0 swaps x and y, bits 1 and 2 are the signs of x and y.
 enum { IMAGES = 8 };
 
-/* The expansion of one cell, `width` vectors long, from `n` partners with the matrices
- * `tables`, the moments `moments` (swapped where the image is) and the images `image`; block
- * `i` of a matrix has `columns[i]` columns, a multiple of four (the padding is zero). */
+// The expansion of one cell, `width` vectors long, from `n` partners with the matrices
+// `tables`, the moments `moments` (swapped where the image is) and the images `image`; block
+// `i` of a matrix has `columns[i]` columns, a multiple of four (the padding is zero).
 static inline __attribute__((always_inline)) void
 cell(const double *const *tables, const double *const *moments, const unsigned char *image,
      int64_t n, const int64_t *columns, const vec *sign, const int64_t *swap, int64_t size,
@@ -65,8 +65,8 @@ cell(const double *const *tables, const double *const *moments, const unsigned c
             signed_moments[i] = (vec)((veci)load(moments[e] + i * LANES) ^
                                       (veci)sign[g * width + i]);
         const double *m = (const double *)signed_moments, *table = tables[e];
-        /* four columns at a time (the padding of the moments and the matrix is zero), in the
-         * rows that the first of them has */
+        // four columns at a time (the padding of the moments and the matrix is zero), in the
+        // rows that the first of them has
         for (int64_t i = 0; i < width; i++) {
             vec s0 = splat(0.0), s1 = s0, s2 = s0, s3 = s0;
             for (int64_t a = 0; a < columns[i]; a += 4, table += 4 * LANES) {
@@ -92,24 +92,21 @@ cell(const double *const *tables, const double *const *moments, const unsigned c
         out[b] = ((const double *)straight)[b] + ((const double *)swapped)[swap[b]];
 }
 
-void cart_m2l_table_host(int64_t *row_start, const int64_t *row_start_shape, int64_t *sources,
-                         const int64_t *sources_shape, int64_t *edge_class,
-                         const int64_t *edge_class_shape, int64_t *classes,
-                         const int64_t *classes_shape, int64_t *depth,
-                         const int64_t *depth_shape, double root_half, double *moments,
-                         const int64_t *moments_shape, double softening, int64_t *ex,
-                         const int64_t *ex_shape, int64_t *ey, const int64_t *ey_shape,
-                         int64_t *rec, const int64_t *rec_shape, int64_t *m2l,
-                         const int64_t *m2l_shape, double *m2l_coef,
-                         const int64_t *m2l_coef_shape, double *local,
-                         const int64_t *local_shape) {
+extern "C" void cart_m2l_table_host(
+    int64_t *row_start, const int64_t *row_start_shape, int64_t *sources,
+    const int64_t *sources_shape, int64_t *edge_class, const int64_t *edge_class_shape,
+    int64_t *classes, const int64_t *classes_shape, int64_t *depth, const int64_t *depth_shape,
+    double root_half, double *moments, const int64_t *moments_shape, double softening,
+    int64_t *ex, const int64_t *ex_shape, int64_t *ey, const int64_t *ey_shape, int64_t *rec,
+    const int64_t *rec_shape, int64_t *m2l, const int64_t *m2l_shape, double *m2l_coef,
+    const int64_t *m2l_coef_shape, double *local, const int64_t *local_shape) {
     const int64_t size = moments_shape[1], terms = m2l_shape[0];
     const int64_t nodes = row_start_shape[0] - 1, kinds = classes_shape[0];
     const int64_t width = round_up(size) / LANES, stride = width * LANES;
-    /* the classes by their offset with x >= y >= 0 */
-    int64_t *mirror = malloc(sizeof *mirror * (size_t)(3 * kinds + 1));
-    int64_t *kind = malloc(sizeof *kind * (size_t)(kinds + 1)), n_mirror = 0;
-    unsigned char *image = malloc((size_t)kinds + 1);
+    // the classes by their offset with x >= y >= 0
+    int64_t *mirror = allocate<int64_t>(3 * kinds + 1);
+    int64_t *kind = allocate<int64_t>(kinds + 1), n_mirror = 0;
+    unsigned char *image = allocate<unsigned char>(kinds + 1);
     for (int64_t c = 0; c < kinds; c++) {
         const int64_t dd = classes[3 * c], x = classes[3 * c + 1], y = classes[3 * c + 2];
         const int64_t ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
@@ -135,7 +132,7 @@ void cart_m2l_table_host(int64_t *row_start, const int64_t *row_start_shape, int
         offset[i] = length;
         length += columns[i] * LANES;
     }
-    /* the sign bits of every image, for coefficients in its own (swapped) order */
+    // the sign bits of every image, for coefficients in its own (swapped) order
     vec sign[IMAGES * width];
     memset(sign, 0, sizeof sign);
     for (int64_t i = 0; i < size; i++) {
@@ -147,17 +144,17 @@ void cart_m2l_table_host(int64_t *row_start, const int64_t *row_start_shape, int
                 ((double *)(sign + g * width))[i] = -0.0;
         }
     }
-    /* the moments, and swapped */
-    double *both = aligned_alloc(64, sizeof(double) * (size_t)(2 * nodes * stride + LANES));
-    char *used = calloc((size_t)(depths * n_mirror + 1), 1);
-    int64_t *number = malloc(sizeof *number * (size_t)(depths * n_mirror + 1));
-    int64_t *todo = malloc(sizeof *todo * (size_t)(2 * depths * n_mirror + 1));
-    double *tables = NULL;
+    // the moments, and swapped
+    double *both = aligned<double>(2 * nodes * stride + LANES);
+    char *used = zeros<char>(depths * n_mirror + 1);
+    int64_t *number = allocate<int64_t>(depths * n_mirror + 1);
+    int64_t *todo = allocate<int64_t>(2 * depths * n_mirror + 1);
+    double *tables = nullptr;
 #pragma omp parallel
     {
-        const double **from = malloc(sizeof *from * (size_t)(partners + 1));
-        const double **with = malloc(sizeof *with * (size_t)(partners + 1));
-        unsigned char *as = malloc((size_t)partners + 1);
+        const double **from = allocate<const double *>(partners + 1);
+        const double **with = allocate<const double *>(partners + 1);
+        unsigned char *as = allocate<unsigned char>(partners + 1);
 #pragma omp for schedule(static)
         for (int64_t n = 0; n < nodes; n++) {
             double *to = both + 2 * n * stride;
@@ -178,7 +175,7 @@ void cart_m2l_table_host(int64_t *row_start, const int64_t *row_start_shape, int
                     todo[2 * count + 1] = i / n_mirror;
                     number[i] = count++;
                 }
-            tables = aligned_alloc(64, sizeof(double) * (size_t)(count * length + LANES));
+            tables = aligned<double>(count * length + LANES);
         }
 #pragma omp for schedule(static)
         for (int64_t i = 0; i < count; i += LANES)
@@ -195,7 +192,7 @@ void cart_m2l_table_host(int64_t *row_start, const int64_t *row_start_shape, int
                 from[e] = both + (2 * sources[first + e] + (as[e] & 1)) * stride;
             }
             double *out = local + n * size;
-            switch (width) { /* the usual orders with their sums in registers */
+            switch (width) {  // the usual orders with their sums in registers
             case 1: cell(with, from, as, m, columns, sign, swap, size, 1, out); break;
             case 2: cell(with, from, as, m, columns, sign, swap, size, 2, out); break;
             case 3: cell(with, from, as, m, columns, sign, swap, size, 3, out); break;

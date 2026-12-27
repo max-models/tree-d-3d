@@ -1,16 +1,15 @@
-/* The C version of the `cart_m2l_host` kernel: `cart_m2l_host_pyccel.py` holds the reference
- * and the arguments. A cell takes eight of its partners at a time. */
-#include "../host.h"
+// The C++ version of the `cart_m2l_host` kernel: `cart_m2l_host_pyccel.py` holds the reference
+// and the arguments. A cell takes eight of its partners at a time.
+#include "../host.hpp"
 
-void cart_m2l_host(int64_t *row_start, const int64_t *row_start_shape, int64_t *sources,
-                   const int64_t *sources_shape, double *dst_center,
-                   const int64_t *dst_center_shape, double *src_center,
-                   const int64_t *src_center_shape, double *moments,
-                   const int64_t *moments_shape, double softening, int64_t *ex,
-                   const int64_t *ex_shape, int64_t *ey, const int64_t *ey_shape, int64_t *rec,
-                   const int64_t *rec_shape, int64_t *m2l, const int64_t *m2l_shape,
-                   double *m2l_coef, const int64_t *m2l_coef_shape, double *local,
-                   const int64_t *local_shape) {
+extern "C" void cart_m2l_host(
+    int64_t *row_start, const int64_t *row_start_shape, int64_t *sources,
+    const int64_t *sources_shape, double *dst_center, const int64_t *dst_center_shape,
+    double *src_center, const int64_t *src_center_shape, double *moments,
+    const int64_t *moments_shape, double softening, int64_t *ex, const int64_t *ex_shape,
+    int64_t *ey, const int64_t *ey_shape, int64_t *rec, const int64_t *rec_shape, int64_t *m2l,
+    const int64_t *m2l_shape, double *m2l_coef, const int64_t *m2l_coef_shape, double *local,
+    const int64_t *local_shape) {
     const int64_t size = moments_shape[1], terms = m2l_shape[0];
     const int64_t nodes = row_start_shape[0] - 1;
     const double eps2 = softening * softening;
@@ -23,7 +22,7 @@ void cart_m2l_host(int64_t *row_start, const int64_t *row_start_shape, int64_t *
             for (int64_t e = row_start[dst]; e < row_start[dst + 1]; e += LANES) {
                 vec tx, ty;
                 for (int64_t lane = 0; lane < LANES; lane++) {
-                    /* missing partners repeat the first one, without its moments */
+                    // missing partners repeat the first one, without its moments
                     const int here = e + lane < row_start[dst + 1];
                     const int64_t src = sources[here ? e + lane : e];
                     tx[lane] = dst_center[2 * dst] - src_center[2 * src];
