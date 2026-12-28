@@ -200,6 +200,8 @@ def test_default():
     )
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 @pytest.mark.parametrize("order", [1, 2, 24, 64])
 @pytest.mark.parametrize("theta", [0.05, 0.5, 0.9, 0.99])
 def test_never_worse_than_the_usual_translations(order, theta):

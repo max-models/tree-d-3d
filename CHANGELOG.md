@@ -96,6 +96,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- CI: a pull request into `devel` runs the tests not marked `slow` on Python 3.13, and only the notebooks and examples it changes. All of
+  them run every night on `devel` and on pull requests into `main`. A failure of the nightly run opens an issue.
 - Without Pyccel the FMM runs vectorized NumPy kernels too: the M2L translations (both
   kernels), the upward and downward passes, the evaluation at the sources and at other
   targets (`fmm_at`), the dual traversal and the pair lists, vectorized over cell or

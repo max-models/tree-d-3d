@@ -14,9 +14,11 @@ The site in `docs/` is built with [Astro](https://astro.build/) and
   the scripts in `examples/` by `docs/tools/examples.py`. Each script
   is run and its figures are published as interactive Plotly charts, with captions taken from its
   own docstring. The scripts run in parallel (`--jobs N`, by default one per core, `make docs-examples JOBS=N`
-  here), and in CI in four shards on four machines (`run --shard I/N`, balanced by the estimated
-  minutes in `docs/tools/example_weights.json`: update them when an example's runtime changes; `run` prints the
-  measured times at the end).
+  here), the longest first by the estimated minutes in `docs/tools/example_weights.json` (update
+  them when an example's runtime changes; `run` prints the measured times at the end). In CI, a pull
+  request into `devel` and a push to `devel` run only the scripts that changed and take the other figures
+  from the site (`--reuse`). The nightly build runs all of them: it finds the examples that a change
+  of the package breaks.
 - **API reference**, generated from the docstrings by
   [starlight-pydocs](https://ewels.github.io/starlight-pydocs/), one page per module.
 

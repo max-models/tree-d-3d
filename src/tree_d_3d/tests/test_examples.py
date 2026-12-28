@@ -20,6 +20,8 @@ def _load(name: str):
     return module
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 @pytest.mark.skipif(
     importlib.util.find_spec("plotly") is None, reason="plotly not installed"
 )
@@ -46,6 +48,8 @@ def test_conserving_tree_code_example_writes_its_figures(tmp_path):
     }
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 @pytest.mark.skipif(
     importlib.util.find_spec("plotly") is None, reason="plotly not installed"
 )
@@ -67,6 +71,8 @@ def test_studies_example_writes_its_figures(tmp_path):
     }
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 @pytest.mark.skipif(
     importlib.util.find_spec("plotly") is None, reason="plotly not installed"
 )
@@ -86,6 +92,8 @@ def test_barnes_hut_tree_example_writes_its_figures(tmp_path):
     }
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 @pytest.mark.skipif(
     importlib.util.find_spec("plotly") is None, reason="plotly not installed"
 )
@@ -105,6 +113,8 @@ def test_fmm_scaling_example_writes_its_figures(tmp_path):
     }
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 @pytest.mark.skipif(
     importlib.util.find_spec("plotly") is None, reason="plotly not installed"
 )
@@ -124,6 +134,8 @@ def test_rational_far_field_example_writes_its_figures(tmp_path):
     }
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 @pytest.mark.skipif(
     importlib.util.find_spec("plotly") is None, reason="plotly not installed"
 )
@@ -136,6 +148,8 @@ def test_implicit_push_example_writes_its_figures(tmp_path):
     }
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_boltzmann_tree_example_writes_its_figures(tmp_path):
     example = _load("boltzmann_tree")
     output = example.main(["--smoke", "--output", str(tmp_path)])
@@ -146,6 +160,8 @@ def test_boltzmann_tree_example_writes_its_figures(tmp_path):
     }
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 @pytest.mark.skipif(
     importlib.util.find_spec("plotly") is None, reason="plotly not installed"
 )
@@ -166,6 +182,8 @@ def test_plasma_sheath_example_writes_its_figures(tmp_path):
     }
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_child_langmuir_diode_example_writes_its_figures(tmp_path):
     example = _load("child_langmuir_diode")
     output = example.main(["--smoke", "--output", str(tmp_path)])
@@ -183,6 +201,8 @@ def test_child_langmuir_diode_example_writes_its_figures(tmp_path):
     }
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_segment_beam_example_writes_its_figures(tmp_path):
     example = _load("segment_beam")
     output = example.main(["--smoke", "--output", str(tmp_path)])
@@ -199,6 +219,8 @@ def test_segment_beam_example_writes_its_figures(tmp_path):
     }
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_boundary_integral_electrodes_example_writes_its_figures(tmp_path):
     example = _load("boundary_integral_electrodes")
     output = example.main(["--smoke", "--output", str(tmp_path)])
@@ -215,6 +237,8 @@ def test_boundary_integral_electrodes_example_writes_its_figures(tmp_path):
     }
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_einzel_lens_example_writes_its_figures(tmp_path):
     example = _load("einzel_lens")
     output = example.main(["--smoke", "--output", str(tmp_path)])
@@ -231,6 +255,8 @@ def test_einzel_lens_example_writes_its_figures(tmp_path):
     }
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_ion_extraction_example_writes_its_figures(tmp_path):
     example = _load("ion_extraction")
     output = example.main(["--smoke", "--output", str(tmp_path)])

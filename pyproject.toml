@@ -54,7 +54,7 @@ optional-dependencies.docs = [
 ]
 optional-dependencies.gpu = [ "cupy-cuda12x" ]
 optional-dependencies.metal = [ "mlx; sys_platform == 'darwin' and platform_machine == 'arm64'" ]
-optional-dependencies.test = [ "methodcard[symbolic]", "pytest", "pytest-cov", "tree-d-3d[examples]" ]
+optional-dependencies.test = [ "methodcard[symbolic]", "pytest", "pytest-cov", "pytest-xdist", "tree-d-3d[examples]" ]
 urls."Source" = "https://github.com/max-models/tree-d-3d"
 
 [project.entry-points."cunumpy.kernels"]
@@ -102,7 +102,10 @@ typeCheckingMode = "standard"
 pythonpath = [ "src" ]
 testpaths = [ "src" ]
 addopts = "-ra"
-markers = [ "convergence: an order-of-accuracy test of a method card" ]
+markers = [
+  "convergence: an order-of-accuracy test of a method card",
+  "slow: takes more than about two seconds; not run on pull requests into devel",
+]
 
 [tool.coverage.run]
 source = [ "tree_d_3d" ]

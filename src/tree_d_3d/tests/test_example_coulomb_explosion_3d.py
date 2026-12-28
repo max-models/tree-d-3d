@@ -66,6 +66,8 @@ def test_quiet_ball_is_uniform(example, n):
         np.testing.assert_allclose(second, 0.2 * np.eye(3), rtol=0, atol=1e-3)
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 @pytest.mark.parametrize("method", ["direct", "tree", "fmm"])
 def test_ball_follows_the_exact_solution(example, runs, method):
     run = runs[method]
@@ -87,6 +89,8 @@ def test_octree_agrees_with_the_direct_sum(runs, method):
     )
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 @pytest.mark.parametrize("method", ["direct", "tree", "fmm"])
 def test_potential_energy_becomes_kinetic(runs, method):
     start, end = runs[method]["potential"]
@@ -107,6 +111,8 @@ def test_difference_falls_with_the_number_of_ions(example):
     assert few / many == pytest.approx(4.0, rel=0.1)
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_energies_follow_the_spectrum(example):
     # dN/dE ~ sqrt(E): the fraction of the ions below E is (E / largest)^(3/2)
     distance = []
@@ -119,6 +125,8 @@ def test_energies_follow_the_spectrum(example):
     assert distance[1] < 0.7 * distance[0]  # the pushes of neighbours, N^(-1/3)
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_example_writes_its_figures(example, tmp_path):
     output = example.main(["--smoke", "--output", str(tmp_path)])
     assert {p.name for p in output.glob("*.plotly.json")} == {

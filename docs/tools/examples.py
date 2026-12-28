@@ -14,6 +14,10 @@ Light and dark posters (``save_posters``, needs kaleido) show until plotly.js ha
     first), and ``--shard I/N`` runs only the I-th of N balanced groups, so that a CI matrix can
     spread them over several machines (the weights are in ``example_weights.json``);
     ``--dry-run`` prints the plan.
+    ``--reuse URL`` takes the figures of the scripts that did not change from the site at ``URL``,
+    which lists them in ``example-scripts/manifest.json``. ``--changed REF`` runs only the scripts
+    that differ from the git revision ``REF``: the pages of the others have no figures unless
+    they are reused.
 ``convert``
     Writes ``docs/src/content/docs/example-scripts/<slug>.mdx`` from the figures of a run, with
     their web figures and posters in ``docs/public/example-scripts/<slug>/`` (cached next to
@@ -40,6 +44,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 DOCS = Path(__file__).resolve().parents[1]
@@ -165,6 +170,57 @@ def shard_of(paths: list[Path], index: int, count: int) -> list[Path]:
     return groups[index - 1]
 
 
+def changed_scripts(ref: str) -> set[Path]:
+    """The scripts that differ from the git revision ``ref``."""
+    command = ["git", "diff", "--name-only", ref, "--", str(EXAMPLES)]
+    names = subprocess.run(
+        command, cwd=REPO, check=True, capture_output=True, text=True
+    ).stdout
+    return {REPO / name for name in names.splitlines()}
+
+
+def fetch(url: str) -> bytes:
+    """Download a file of the site."""
+    with urllib.request.urlopen(url, timeout=30) as response:
+        return response.read()
+
+
+def site_manifest(site: str) -> dict[str, dict]:
+    """The hash and the files of each example on the site; empty if it has no manifest yet."""
+    try:
+        return json.loads(fetch(f"{site}/example-scripts/manifest.json"))
+    except (OSError, ValueError) as error:
+        print(f"[examples] no figures to reuse from {site}: {error}")
+        return {}
+
+
+def reuse_figures(script: Path, site: str, manifest: dict[str, dict]) -> bool:
+    """Take the figures and posters of a script that is the same on the site as its run."""
+    slug = slug_of(script)
+    entry = manifest.get(slug)
+    if entry is None or entry["source"] != script_hash(script):
+        return False
+    try:
+        files = {
+            name: fetch(f"{site}/example-scripts/{slug}/{name}")
+            for name in entry["files"]
+        }
+    except OSError as error:
+        print(f"[examples] cannot reuse the figures of {slug}: {error}")
+        return False
+    out_dir = CACHE / slug
+    shutil.rmtree(out_dir, ignore_errors=True)
+    out_dir.mkdir(parents=True)
+    # the figure first: web_assets draws the posters again when it is newer than they are
+    for name in sorted(files, key=lambda name: not name.endswith(".plotly.json")):
+        if name.endswith(".plotly.json"):
+            (out_dir / name).write_bytes(files[name])
+        stem, suffix = name.split(".", 1)
+        (out_dir / f"{stem}.web.{suffix}").write_bytes(files[name])
+    (CACHE / f"{slug}.key").write_text(entry["source"])
+    return True
+
+
 def _run_one(script: Path, args: argparse.Namespace, env: dict[str, str]) -> dict:
     """Run one example in its own process, keeping its output for the caller to print."""
     slug = slug_of(script)
@@ -199,6 +255,8 @@ def cmd_run(args: argparse.Namespace) -> None:
     if args.shard:
         chosen = shard_of(chosen, *args.shard)
     table = weights()
+    manifest = site_manifest(args.reuse) if args.reuse else {}
+    to_run = set(chosen) if args.changed is None else changed_scripts(args.changed)
     pending = []
     for script in chosen:
         slug = slug_of(script)
@@ -210,6 +268,11 @@ def cmd_run(args: argparse.Namespace) -> None:
             and key_file.read_text() == script_hash(script)
         ):
             print(f"[examples] {slug}: up to date")
+        elif reuse_figures(script, args.reuse, manifest):
+            print(f"[examples] {slug}: figures from the site")
+        elif script not in to_run:
+            print(f"[examples] {slug}: not changed, not run")
+            shutil.rmtree(CACHE / slug, ignore_errors=True)
         else:
             pending.append(script)
     # the longest first, so that the last to start is not the longest to finish
@@ -341,8 +404,6 @@ def convert_example(script: Path, order: int) -> list[str]:
     slug = slug_of(script)
     out_dir = CACHE / slug
     problems = []
-    if not out_dir.exists():
-        return [f"{slug}: not run"]
     info = docstring_of(script)
     info["intro"] = rst_to_md(info["intro"])
     info["notes"] = rst_to_md(info["notes"])
@@ -350,8 +411,11 @@ def convert_example(script: Path, order: int) -> list[str]:
     missing = [
         n for n, _ in info["figures"] if not (out_dir / f"{n}.plotly.json").exists()
     ]
-    for name in missing:
-        problems.append(f"{slug}: missing figure {name}.plotly.json")
+    if not out_dir.exists():
+        problems.append(f"{slug}: not run")
+    else:
+        for name in missing:
+            problems.append(f"{slug}: missing figure {name}.plotly.json")
     present = [(n, c) for n, c in info["figures"] if n not in missing]
     animations = [
         (n, c) for n, c in present if has_frames(out_dir / f"{n}.plotly.json")
@@ -410,6 +474,8 @@ def convert_example(script: Path, order: int) -> list[str]:
         tag = f"<PlotlyFigure {attributes[name]} />"
         return f"{tag}\n\n*{caption}*" if caption else tag
 
+    if not out_dir.exists():
+        body.append("This preview did not run the example.")
     if animations:
         body.append("## Animations")
         body += [chart(name, caption) for name, caption in animations]
@@ -432,6 +498,16 @@ def cmd_convert(args: argparse.Namespace) -> None:
     problems = []
     for order, script in enumerate(scripts(), start=1):
         problems += convert_example(script, order)
+    # what `run --reuse` of a later build compares its scripts with
+    manifest = {
+        slug_of(script): {
+            "source": script_hash(script),
+            "files": sorted(path.name for path in (PUBLIC / slug_of(script)).iterdir()),
+        }
+        for script in scripts()
+        if (CACHE / slug_of(script)).exists()
+    }
+    (PUBLIC / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     for problem in problems:
         print(f"[examples] warning: {problem}")
     if args.strict and problems:
@@ -470,6 +546,14 @@ def main(argv: list[str] | None = None) -> None:
         type=parse_shard,
         metavar="I/N",
         help="run only the I-th of N groups of examples, balanced by example_weights.json",
+    )
+    run.add_argument(
+        "--reuse",
+        metavar="URL",
+        help="take the figures of unchanged scripts from this site",
+    )
+    run.add_argument(
+        "--changed", metavar="REF", help="run only scripts that differ from REF"
     )
     run.add_argument(
         "--dry-run", action="store_true", help="print what would run and stop"

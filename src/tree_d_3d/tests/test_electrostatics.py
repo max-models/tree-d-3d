@@ -23,6 +23,8 @@ def direct_field(bodies, position, softening, exclude=None):
     return phi, field
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 @pytest.mark.parametrize("charges", ["positive", "mixed", "neutral"])
 def test_force_accuracy_and_opening_convergence(charges):
     rng = np.random.default_rng(2026)

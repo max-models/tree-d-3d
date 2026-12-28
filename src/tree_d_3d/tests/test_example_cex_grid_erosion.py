@@ -11,6 +11,8 @@ import pytest
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples"
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_cex_grid_erosion_example_writes_its_figures(tmp_path):
     pytest.importorskip("plotly")
     pytest.importorskip("plasmacoll")
