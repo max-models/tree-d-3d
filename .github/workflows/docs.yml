@@ -4,22 +4,20 @@ name: Docs
 # reference. Built on every push and pull request with the shared workflow of
 # max-models/maxpages; deployed to GitHub Pages from devel.
 #
-# The examples take about 25 minutes in a row, so they run first, in SHARDS parallel jobs
-# (docs/tools/examples.py run --shard I/N, balanced by docs/tools/example_weights.json), and
-# each job runs its examples in parallel as well. Their results go to the docs job as artifacts.
-# If the artifacts cannot be downloaded the docs job runs the missing examples itself (in
-# parallel, and only those whose source changed), so the site still builds, only slower.
-# The shard count is in the matrix and in the two places that name it below: keep them equal.
+# The examples take 12 to 20 minutes, so a pull request into devel and a push to devel run only those
+# that changed, and take the figures of the others from the site; so with the notebooks. The nightly
+# run runs all of them.
 
 on:
   push:
     branches: ["main", "devel"]
   # any base: a stacked pull request targets the branch below it
   pull_request:
+  schedule:
+    - cron: "55 3 * * *"
   workflow_dispatch:
 
 permissions:
-  actions: read # gh run download: the artifacts of the shard jobs
   contents: read
   pages: write
   id-token: write
@@ -35,54 +33,26 @@ env:
   UV_NO_SOURCES: ${{ (github.base_ref || github.ref_name) == 'main' }}
 
 jobs:
-  examples:
-    name: Examples, shard ${{ matrix.shard }} of 4
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: astral-sh/setup-uv@v7
-        with:
-          python-version: "3.12"
-          enable-cache: true
-
-      - name: Install the project
-        run: uv sync --extra examples
-
-      - name: Run this shard of the examples
-        run: uv run python docs/tools/examples.py run --shard ${{ matrix.shard }}/4 --python "$(pwd)/.venv/bin/python"
-
-      - name: Keep the results for the docs job
-        uses: actions/upload-artifact@v7
-        with:
-          name: examples-${{ matrix.shard }}
-          path: docs/.cache/examples
-          include-hidden-files: true # the path is under .cache
-          if-no-files-found: error
-          retention-days: 3
-
   docs:
-    needs: examples
     uses: max-models/maxpages/.github/workflows/docs.yml@v0
     with:
+      nightly: true
       pyodide: true
+      # LIGHT: a pull request into devel, which is a merge commit
       pre-build: |
-        mkdir -p docs/.cache/examples
-        export GH_TOKEN=${{ github.token }}
-        if gh run download ${{ github.run_id }} --pattern 'examples-*' --dir "$RUNNER_TEMP/shards" \
-            && cp -R "$RUNNER_TEMP"/shards/*/. docs/.cache/examples/; then
-          echo "Examples taken from the shard jobs."
+        site=https://max-models.github.io/tree-d-3d
+        examples="uv run python docs/tools/examples.py"
+        if [ "$LIGHT" = true ]; then
+          git fetch --quiet --depth=2 origin "$GITHUB_SHA"
+          $examples run --reuse "$site" --changed "$GITHUB_SHA^1"
+        elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" = devel ]; then
+          $examples run --reuse "$site"
         else
-          echo "No shard results: the examples run here."
+          $examples run
         fi
-        uv run python docs/tools/examples.py run --python "$(pwd)/.venv/bin/python"
         # the posters of the web figures are drawn by kaleido, which needs a Chrome
         uv run plotly_get_chrome -y || echo "No Chrome for kaleido: the pages get no posters."
-        uv run python docs/tools/examples.py convert --strict
+        if [ "$LIGHT" = true ]; then $examples convert; else $examples convert --strict; fi
       smoke-paths: |
         getting-started/installation/index.html
         getting-started/live-demo/index.html
@@ -99,7 +69,7 @@ jobs:
   # The one check that a PR into devel requires: it fails unless every job above passed.
   docs-ok:
     if: always()
-    needs: [examples, docs]
+    needs: [docs]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -112,3 +82,14 @@ jobs:
           echo "$RESULTS" | jq -e --arg skip "$MAY_SKIP" 'all(to_entries[];
             .value.result == "success"
             or (.value.result == "skipped" and (.key | IN($skip | split(" ")[]))))' > /dev/null
+
+  # An issue when the build or the deployment of devel fails, closed when it works again.
+  report:
+    if: always() && github.event_name != 'pull_request'
+    needs: [docs]
+    permissions:
+      actions: read
+      issues: write
+    uses: max-models/template-python/.github/workflows/shared_failure_issue.yml@devel
+    with:
+      results: ${{ toJSON(needs) }}

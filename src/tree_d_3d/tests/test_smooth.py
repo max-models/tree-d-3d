@@ -60,6 +60,8 @@ def test_sharp_membership_is_the_ordinary_tree():
     assert abs(f.energy - direct_energy(pos, q)) < 1e-7 * abs(direct_energy(pos, q))
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 @pytest.mark.parametrize("symmetric", [True, False])
 def test_forces_are_the_exact_gradient_of_the_energy(symmetric):
     """With smooth membership, F = -dU/dx to finite-difference accuracy, for
@@ -141,6 +143,8 @@ def _verlet(pos, vel, q, m, dt, steps, k_trap, fields):
     return np.array(drift), net
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_smooth_membership_in_comoving_boxes_conserves_energy_and_momentum():
     """Fixed boxes + smooth membership + co-moving frame: the energy error of the
     tree code equals the integrator's own (the direct sum's) and the net force is

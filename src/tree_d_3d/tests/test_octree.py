@@ -120,6 +120,8 @@ def test_validation_and_empty_tree():
         FlatOctree(np.array([[np.nan], [0.0], [0.0]]), [1.0], cube)
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 @pytest.mark.parametrize("leaf_capacity", [1, 4, 8])
 @pytest.mark.parametrize("theta", [0.0, 0.5, 1.0])
 def test_tree_matches_reference_octree(leaf_capacity, theta):

@@ -43,6 +43,8 @@ def gpu():
         pytest.skip("no GPU; test_on_the_fake_cupy runs this test")
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 @pytest.mark.skipif(emulation_compiler() is None, reason="no C++ compiler")
 @pytest.mark.skipif(fake_cupy_active(), reason="this is the child process")
 def test_on_the_fake_cupy():

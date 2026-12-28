@@ -25,6 +25,8 @@ def _load(name: str):
     return module
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_coulomb_explosion_example_writes_its_figures(tmp_path):
     example = _load("coulomb_explosion")
     output = example.main(["--smoke", "--output", str(tmp_path)])
@@ -48,6 +50,8 @@ def test_uniform_disk_follows_the_self_similar_solution():
     assert 0.9 < example.breaking_time("gaussian") < 1.2
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_diocotron_example_writes_its_figures(tmp_path):
     example = _load("diocotron_instability")
     output = example.main(["--smoke", "--output", str(tmp_path)])
@@ -68,6 +72,8 @@ def test_diocotron_growth_rate_theory():
     assert example.fit_rate(times, np.full(times.size, 1e-3)) == 0.0
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_galaxy_collision_example_writes_its_figures(tmp_path):
     example = _load("galaxy_collision")
     output = example.main(["--smoke", "--output", str(tmp_path)])
@@ -90,6 +96,8 @@ def test_galaxy_cores_start_on_the_parabola():
     ) == pytest.approx(example.PERICENTRE, rel=1e-3)
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_cold_collapse_example_writes_its_figures(tmp_path):
     example = _load("cold_collapse")
     output = example.main(["--smoke", "--output", str(tmp_path)])
@@ -113,6 +121,8 @@ def test_maclaurin_disk_pulls_linearly():
         assert pull == pytest.approx(-(example.OMEGA0**2), rel=0.1)
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_two_stream_example_writes_its_figures(tmp_path):
     example = _load("two_stream_instability")
     output = example.main(["--smoke", "--output", str(tmp_path)])

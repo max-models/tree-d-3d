@@ -20,6 +20,8 @@ def _load(name: str):
     return module
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_drift_tube_mobility_example_writes_its_figures(tmp_path):
     pytest.importorskip("plotly")
     pytest.importorskip("plasmacoll")

@@ -20,6 +20,8 @@ def _load():
     return module
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 @pytest.mark.skipif(
     importlib.util.find_spec("plotly") is None, reason="plotly not installed"
 )

@@ -246,6 +246,8 @@ def test_probes_on_the_boundary_are_finite_and_close_to_the_potential():
         assert np.isfinite(rough.potential(rough.midpoints)).all()
 
 
+@pytest.mark.slow
+@pytest.mark.slow
 def test_tabulated_field_interpolates_the_probe():
     elec = BoundaryIntegralElectrodes(
         [ring((0, 0), 0.5, 100, 1.0), ring((0, 0), 2.0, 100, 0.0)], k_e=1.0
