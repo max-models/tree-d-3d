@@ -6,7 +6,6 @@ Every kernel ``<name>`` lives in its own folder::
     tree_d_3d/kernels/<name>/<name>_pyccel.py   CPU, compiled with Pyccel on first use
     tree_d_3d/kernels/<name>/<name>_numpy.py    CPU, when Pyccel is unavailable
     tree_d_3d/kernels/<name>/<name>_cuda.cu     GPU (CuPy), compiled with NVRTC
-    tree_d_3d/kernels/<name>/<name>_metal.py    Apple GPU (MLX), float32
 
 All versions take the same arguments; a kernel runs the CUDA version on CuPy arrays
 and the Pyccel version (or NumPy without Pyccel) on NumPy arrays. Importing this
@@ -22,7 +21,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import cunumpy as xp
-from cunumpy.kernels import metal_available
 
 #: The build cache and launch options of every kernel folder (``TREE_D_3D_KERNEL_CACHE``,
 #: ``TREE_D_3D_OPENMP``, ``TREE_D_3D_FLAGS``); see `cunumpy.kernels.KernelPackage`.
@@ -51,14 +49,6 @@ KERNEL_NAMES = (
     "evaluate_octree",
     "direct_sum_3d",
     "pair_energy_3d",
-)
-
-#: The kernels with a Metal version: the Metal one of the moments sums every cell directly.
-METAL_KERNEL_NAMES = (
-    *(name for name in KERNEL_NAMES if not name.endswith("_moments_upward")),
-    "quadtree_moments",
-    "log_quadtree_moments",
-    "octree_moments",
 )
 
 #: Kernels without a CUDA version (Pyccel and NumPy versions): the GPU does their work otherwise.
@@ -166,22 +156,3 @@ def kernels_compiled() -> bool:
                 stacklevel=2,
             )
     return _COMPILED
-
-
-def metal_kernel(name: str) -> Callable[..., None]:
-    """Return the Metal version of kernel ``name``: a function with the Pyccel arguments.
-
-    Needs a Metal GPU and MLX, the ``metal`` extra
-    (``uv pip install 'tree-d-3d[metal] @ git+https://github.com/max-models/tree-d-3d'``);
-    the arrays are NumPy arrays, computed in float32 and written back into the output arrays.
-
-    Raises:
-        KeyError: If the kernel has no Metal version.
-        RuntimeError: If there is no usable Metal GPU.
-    """
-    if name not in METAL_KERNEL_NAMES:
-        raise KeyError(f"{name!r} has no Metal version; have {METAL_KERNEL_NAMES}")
-    if not metal_available():
-        raise RuntimeError("Metal kernels need MLX and a Metal GPU (tree-d-3d[metal])")
-    module = importlib.import_module(f"{__name__}.{name}.{name}_metal")
-    return getattr(module, name)

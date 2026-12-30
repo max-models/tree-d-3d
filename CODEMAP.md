@@ -42,16 +42,15 @@ src/tree_d_3d/
   _types.py, constants.py   Array alias; K_E (SI Coulomb constant)
   kernels/             compiled kernels, one folder per kernel (see below)
     __init__.py        KERNEL_PACKAGE, KERNEL_NAMES, HOST_KERNEL_NAMES, _kernels,
-                       kernels_compiled, metal_kernel
+                       kernels_compiled
     <name>/            __init__.py + <name>_pyccel.py, <name>_numpy.py, and for GPU
-                       kernels <name>_cuda.cu and <name>_metal.py
+                       kernels <name>_cuda.cu
     barnes_hut.cuh     shared CUDA header (stack depth, max order, status reporting)
-    _metal.py          helpers of the Metal versions
     _vectorized.py     shared pieces of the vectorized NumPy versions
-    tests/             kernel tests (NumPy vs Python, CUDA emulated on the CPU, Metal)
+    tests/             kernel tests (NumPy vs Python, CUDA emulated on the CPU)
   tests/               library tests
 examples/              example scripts, also the docs' example gallery
-benchmarks/            Metal kernel benchmark, rational far-field research scripts
+benchmarks/            GPU step benchmark, rational far-field research scripts
 tutorials/             Jupyter notebooks of the docs
 docs/                  Astro/Starlight site; docs/tools/examples.py builds the gallery
 rules/                 branch rule sets (JSON)
@@ -112,13 +111,9 @@ field that takes every pair once, `cartesian.hpp` the Coulomb expansions of a le
 `kernels/tests/test_cpp_kernels.py` compares it with the Pyccel one call by call; without Pyccel (Pyodide) the `_numpy.py` version.
 `_kernels(compiled)` in `kernels/__init__.py` returns them as a namespace; `compiled=False`
 gives the plain-Python reference versions (tests). `KERNEL_NAMES` have a CUDA
-version, `HOST_KERNEL_NAMES` have none, and `METAL_KERNEL_NAMES` have a Metal one. Kernels report failures in a
+version, `HOST_KERNEL_NAMES` have none. Kernels report failures in a
 `status` array that `_utils._check` turns into exceptions (coincident charges without
 softening; stack too deep on the GPU).
-
-**Metal.** The `_metal.py` versions are reachable only through `kernels.metal_kernel(name)`
-and are used by `benchmarks/benchmark_metal_kernels.py` and the Metal tests; `FlatQuadtree`
-does not dispatch to them.
 
 **Simulation.** `ElectrostaticSimulation.__init__` adopts the bodies (`_adopt`: each
 `ChargedBody` becomes a view of a column of `positions`, `velocities`, ...). `step` =
@@ -176,7 +171,7 @@ order, assumptions, a symbolic check in `_*_rules` and a convergence problem in 
 - Direct sum / softening: `direct_field`; kernels `direct_sum`, `direct_log_sum`,
   `pair_energy`, `soften_pairs`.
 - Add a kernel: new folder `kernels/<name>/` with `__init__.py`, `_pyccel.py`, `_numpy.py`
-  (and `_cuda.cu`, `_metal.py`); add the name to `KERNEL_NAMES` or `HOST_KERNEL_NAMES`.
+  (and `_cuda.cu`); add the name to `KERNEL_NAMES` or `HOST_KERNEL_NAMES`.
 - Time integrator or magnetic field: `simulation.py` `ElectrostaticSimulation.step`.
 - Absorbing walls or objects: `simulation.py` `_parse_walls`, `_absorbers`,
   `_entered_objects`, `_absorb`; `AbsorbedParticles`.
@@ -208,8 +203,7 @@ order, assumptions, a symbolic check in `_*_rules` and a convergence problem in 
   `test_method_cards.py`, and `test_example*.py` that run the example scripts.
 - `src/tree_d_3d/kernels/tests/`: `test_numpy_kernels.py` (vectorized NumPy vs Python),
   `test_kernels_emulated.py` (CUDA bodies compiled as C++ on the CPU, `_emulation.py`),
-  `test_cuda_kernels.py`, `test_metal_kernels.py`, `test_metal_fmm_kernels.py` (skip
-  without the hardware).
+  `test_cuda_kernels.py` (skipped without a GPU).
 - `examples/*.py`: scripts with `--quick` and `--output`; each writes Plotly figures
   (plasma-plots). `docs/tools/examples.py` runs them and turns them into the docs'
   "example scripts" pages (weights for CI sharding in `docs/tools/example_weights.json`).
@@ -245,8 +239,6 @@ order, assumptions, a symbolic check in `_*_rules` and a convergence problem in 
 - A simulation on the GPU: `sim.positions`, `body.pos`, ... are properties that download the
   particles and make the next step upload them again. Inside `simulation.py` use the
   underscored arrays after `_pull()`. A view kept from before a step is stale.
-- Metal versions compute in float32 (about 1e-5 relative error) and are not used by the
-  solvers.
 - Kernel build options come from cunumpy's `KernelPackage`: `TREE_D_3D_KERNEL_CACHE`,
   `TREE_D_3D_OPENMP`, `TREE_D_3D_FLAGS`. `kernels_compiled()` warns once if Pyccel versions
   fail to compile and the NumPy versions run instead. On Linux CI the compiled kernels need

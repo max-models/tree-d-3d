@@ -6,7 +6,7 @@ requires = [ "setuptools", "wheel" ]
 [project]
 name = "tree-d-3d"
 version = "0.2.0"
-description = "Barnes-Hut trees and fast multipole methods for charged particles in a plane or in 3D, on NumPy, CuPy or Metal."
+description = "Barnes-Hut trees and fast multipole methods for charged particles in a plane or in 3D, on NumPy or CuPy."
 readme = "README.md"
 keywords = [ "barnes-hut", "cupy", "electrostatics", "fast multipole method", "fmm", "n-body", "octree", "plasma", "pyccel", "quadtree" ]
 authors = [ { name = "Max" } ]
@@ -53,7 +53,6 @@ optional-dependencies.docs = [
   "tree-d-3d[examples]",
 ]
 optional-dependencies.gpu = [ "cupy-cuda12x" ]
-optional-dependencies.metal = [ "mlx; sys_platform == 'darwin' and platform_machine == 'arm64'" ]
 optional-dependencies.test = [ "methodcard[symbolic]", "pytest", "pytest-cov", "pytest-xdist", "tree-d-3d[examples]" ]
 urls."Source" = "https://github.com/max-models/tree-d-3d"
 

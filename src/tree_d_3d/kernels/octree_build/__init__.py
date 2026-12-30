@@ -1,4 +1,4 @@
-"""The ``octree_build`` kernel of the 3D octree: Pyccel, NumPy, CUDA and/or Metal versions."""
+"""The ``octree_build`` kernel of the 3D octree: Pyccel and NumPy versions."""
 
 from tree_d_3d.kernels import KERNEL_PACKAGE
 

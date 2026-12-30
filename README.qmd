@@ -16,7 +16,7 @@ format:
 [![Python](https://img.shields.io/pypi/pyversions/tree-d-3d)](https://pypi.org/project/tree-d-3d/)
 
 **Tree Dynamics in 3D**: Barnes-Hut trees and fast multipole methods for charged particles,
-on NumPy, CuPy or the Apple GPU. Flat quadtrees in the plane, flat octrees in three
+on NumPy or CuPy. Flat quadtrees in the plane, flat octrees in three
 dimensions, extracted from [PICNIC](https://github.com/max-models/picnic).
 
 The particles move in a plane on the quadtree, or in three dimensions on the octree, with the
@@ -47,8 +47,8 @@ The particles move in a plane on the quadtree, or in three dimensions on the oct
 - `tree_d_3d.gravity`: the classic gravitational Barnes-Hut N-body code.
 
 Every kernel has a Pyccel version (compiled on first use, cached in
-`~/.cache/tree-d-3d/kernels`), a NumPy version (used if Pyccel is unavailable), a CUDA version
-for CuPy arrays and a Metal version (float32, via MLX). The array backend comes from
+`~/.cache/tree-d-3d/kernels`), a NumPy version (used if Pyccel is unavailable) and a CUDA version
+for CuPy arrays. The array backend comes from
 [cunumpy](https://github.com/max-models/cunumpy), and electrode and wall geometry from
 [simgeometry](https://github.com/max-models/simgeometry).
 
@@ -59,7 +59,6 @@ Documentation: <https://max-models.github.io/tree-d-3d/>
 ```bash
 uv pip install "tree-d-3d @ git+https://github.com/max-models/tree-d-3d"
 uv pip install "tree-d-3d[gpu] @ git+https://github.com/max-models/tree-d-3d"    # CuPy for CUDA
-uv pip install "tree-d-3d[metal] @ git+https://github.com/max-models/tree-d-3d"  # MLX for Apple GPUs
 ```
 
 or, for development, with [uv](https://docs.astral.sh/uv/):
@@ -244,7 +243,7 @@ make test        # pytest with coverage
 The CUDA tests need a GPU. Without one, the CUDA kernels are checked on the CPU by
 compiling them as C++ (`test_kernels_emulated.py`), and the CuPy code path of the solver
 runs on cunumpy's fake CuPy with those emulated kernels (`test_cupy_path.py`); both need
-a C++ compiler. The Metal tests run on Apple-silicon Macs with `tree-d-3d[metal]`.
+a C++ compiler.
 
 ## Build docs
 

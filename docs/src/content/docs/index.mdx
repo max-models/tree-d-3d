@@ -3,7 +3,7 @@ title: tree-d-3d
 description: Tree Dynamics in 3D. Barnes-Hut trees and fast multipole methods for charged particles.
 template: splash
 hero:
-  tagline: Tree Dynamics in 3D. Barnes-Hut trees and fast multipole methods for charged particles, on NumPy, CuPy or Apple GPUs.
+  tagline: Tree Dynamics in 3D. Barnes-Hut trees and fast multipole methods for charged particles, on NumPy or CuPy.
   actions:
     - text: Get started
       link: /tree-d-3d/getting-started/installation/
@@ -22,11 +22,11 @@ and direct sums, and `ElectrostaticSimulation` integrates particles in 2D or 3D.
 ## What is included
 
 - **Flat quadtree.** Point charges (3D Coulomb) or line charges (2D Poisson) at any targets, by Barnes-Hut tree walk or direct sum.
-- **Flat octree.** 3D point charges: Barnes-Hut walk through quadrupole moments, Cartesian FMM (`fmm`, `fmm_at`) and direct sums on NumPy, CuPy and Metal.
+- **Flat octree.** 3D point charges: Barnes-Hut walk through quadrupole moments, Cartesian FMM (`fmm`, `fmm_at`) and direct sums on NumPy and CuPy.
 - **Fast multipole method.** O(N) fields of line charges with a dual-tree traversal and complex multipole expansions.
 - **Simulation.** Second-order time integration with a uniform magnetic field, absorbing walls and objects, and cached fields.
 - **Electrodes.** Conductors at prescribed potentials by the panel method, built from any 2D simgeometry shape.
-- **Kernels.** Every kernel in Pyccel, NumPy, CUDA and Metal, with the same arguments.
+- **Kernels.** Every kernel in Pyccel, NumPy and CUDA, with the same arguments.
 
 ## Start here
 
