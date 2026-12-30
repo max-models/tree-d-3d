@@ -10,7 +10,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A 3D octree port: `FlatOctree` and `Cube` for point charges at arbitrary 3D positions,
   with the Barnes-Hut walk through quadrupole moments, the Cartesian FMM (`fmm` and
   `fmm_at`), `direct_field` dispatching on the position dimension, and the readable
-  `ReferenceOctree`. New kernels (Pyccel, NumPy, CUDA and Metal where applicable) cover
+  `ReferenceOctree`. New kernels (Pyccel, NumPy, and CUDA where applicable) cover
   the octree build and moments, the 3D walk and direct sum, pair energy, and the Cartesian
   FMM. `ElectrostaticSimulation` integrates 2D (`Quad`) or 3D (`Cube`) particles, with
   `ChargedBody` accepting a `z` coordinate and `z` absorbing walls.
@@ -147,6 +147,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     `ElectrostaticSimulation` with the log kernel's tree or FMM skip the potential, which
     `get_potential_energy` computes when asked (`compute_fields(potential=...)`).
   - Panel probes find exact hits on panel nodes without a full nearest-neighbour search.
+
+### Removed
+
+- The Metal kernels: `kernels.metal_kernel`, `METAL_KERNEL_NAMES`, the `*_metal.py` modules, the `metal` extra and
+  `benchmarks/benchmark_metal_kernels.py`. The solvers never used them.
 
 ## [0.2.0] - 2026-11-20
 

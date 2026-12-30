@@ -28,7 +28,6 @@ may not run on another CPU, and `-ffast-math` changes the rounding, so none are 
 | Extra   | Installs                                                  |
 | ------- | --------------------------------------------------------- |
 | `gpu`   | CuPy, for the CUDA kernels                                |
-| `metal` | MLX, for the Metal kernels on Apple-silicon Macs          |
 | `test`  | `pytest` and `coverage`                                   |
 | `docs`  | the notebook runner and griffe for the API reference      |
 | `dev`   | formatters and linters, plus the `test` and `docs` extras |
