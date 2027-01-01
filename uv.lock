@@ -2368,8 +2368,8 @@ dependencies = [
 
 [[package]]
 name = "maybempi"
-version = "0.1.2"
-source = { git = "https://github.com/max-models/maybempi?branch=devel#34779d488da18f1ddde8207c885b6e251d62d0b7" }
+version = "0.2.0"
+source = { git = "https://github.com/max-models/maybempi?branch=devel#9105427a18fb54d29db88449a4ec09aaf2c2db8b" }
 
 [[package]]
 name = "meson"
